@@ -32,4 +32,3 @@
 - session 落盘在 `data/sessions.json`，运行时被 `.gitignore` 排除。
 - 入站附件落盘在 `CODEX_PROJECT_ROOT/.wecom-inbox/<msgid>/`，运行时目录不入 Git。
 - 只有用户明确要求“发给我 / 发送文件 / 作为附件”时，Codex 回复中的本地路径才会被上传。
-
