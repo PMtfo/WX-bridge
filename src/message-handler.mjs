@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { generateReqId } from "@wecom/aibot-node-sdk";
 import { deliverArtifacts, resolveArtifacts } from "./artifact-delivery.mjs";
-import { buildIdentityAwarePrompt } from "./identity-map.mjs";
+import { buildIdentityAwarePrompt, resolveUnboundIdentityMentions } from "./identity-map.mjs";
 import { formatAgentPoolContext } from "./agent-pool.mjs";
 
 function conversationKey(frame) {
@@ -17,6 +17,23 @@ function clip(text, maxChars) {
 
 function isArtifactRequest(text) {
   return /(?:发给我|发送给我|传给我|作为附件|发文件|发送文件)/i.test(String(text || ""));
+}
+
+function isGreeting(text) {
+  return /^(?:你好|您好|嗨|哈喽|hello|hi)[!！。,.， ]*$/i.test(String(text || "").trim());
+}
+
+function isCrossAgentContactRequest(text) {
+  const source = String(text || "");
+  return /(?:和|跟|向|给|联系|通知|转告|让|请)\s*@?\s*(?:大圣|大圣机器人|Dasheng)(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source)
+    || /你\s*@\s*(?:大圣|大圣机器人|Dasheng)\s*(?:和|跟)?\s*(?:它|他)?\s*(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source)
+    || /@\s*(?:大圣|大圣机器人|Dasheng)\s*(?:你好|您好|请|帮|处理|执行|回复|查|看)/i.test(source)
+    || /(?:大圣|大圣机器人|Dasheng)\s*(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source);
+}
+
+function formatUnboundTargetMessage(identities) {
+  const names = identities.map((identity) => `“${identity.displayName}”`).join("、");
+  return `暂时无法联系${names}：当前只识别到机器人名称，还没有绑定可调用的真实入口。\n\n请提供以下任一项后再试：\n- 大圣对应的独立 API / MCP 入口；\n- 大圣与 Sun-codex 共同所在的企微群；\n- 已经和大圣产生过消息往来的企微会话。\n\n我不会仅凭名称伪造收件人，也不会把当前 Sun-codex 会话当作大圣。`;
 }
 
 function extractText(frame) {
@@ -105,12 +122,21 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
     if (!content && !sources.length) return;
     const key = conversationKey(frame);
     const previous = sessions.get(key);
-    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previous?.codexSessionId)}`);
+    const unboundTargets = isCrossAgentContactRequest(content)
+      ? resolveUnboundIdentityMentions(content, identityMap)
+      : [];
+    const freshConversation = isGreeting(content);
+    const previousSessionId = freshConversation ? undefined : previous?.codexSessionId;
+    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation}`);
     const streamId = generateReqId("codex");
     try {
       await client.replyStream(frame, streamId, "已收到，正在调用本机 Codex…", false);
 
       const inboundFiles = await ingestMedia({ client, frame, config, logger });
+      if (unboundTargets.length) {
+        await client.replyStream(frame, streamId, formatUnboundTargetMessage(unboundTargets), true);
+        return;
+      }
       const codexPrompt = buildIdentityAwarePrompt({
         identityMap,
         senderId: frame.body?.from?.userid,
@@ -138,7 +164,7 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
         }
       }
 
-      const result = await runner.run(routedPrompt, previous?.codexSessionId);
+      const result = await runner.run(routedPrompt, previousSessionId);
       if (result.sessionId) await sessions.set(key, { codexSessionId: result.sessionId });
       logger.info(`Codex 任务完成：chat=${key} session=${result.sessionId || "none"}`);
       let finalText = result.text;

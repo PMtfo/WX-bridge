@@ -9,7 +9,7 @@ import { CodexRunner } from "../src/codex-runner.mjs";
 import { SessionStore } from "../src/session-store.mjs";
 import { extractCandidatePaths, resolveArtifacts } from "../src/artifact-delivery.mjs";
 import { registerMessageHandlers } from "../src/message-handler.mjs";
-import { buildIdentityAwarePrompt, resolveIdentityMentions } from "../src/identity-map.mjs";
+import { buildIdentityAwarePrompt, resolveIdentityMentions, resolveUnboundIdentityMentions } from "../src/identity-map.mjs";
 import { formatAgentPoolContext, resolveAgent } from "../src/agent-pool.mjs";
 
 const testIdentityMap = {
@@ -47,6 +47,55 @@ test("身份映射能识别我和大圣，并保留未绑定状态", () => {
   assert.match(prompt, /大圣/);
   assert.match(prompt, /尚未绑定可调用目标/);
   assert.match(prompt, /userid=user-1/);
+  assert.deepEqual(resolveUnboundIdentityMentions("让大圣分析", testIdentityMap).map((item) => item.id), ["dasheng"]);
+});
+
+test("点名未绑定的大圣时直接阻断，不伪造跨机器人发送", async () => {
+  const handlers = new Map();
+  const replies = [];
+  let runCalled = false;
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+  };
+  const runner = { async run() { runCalled = true; return { text: "不应执行" }; } };
+  const sessions = { get() { return { codexSessionId: "old-session" }; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "dasheng-unbound-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "和大圣说你好" } } });
+  assert.equal(runCalled, false);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.equal(replies.at(-1).finish, true);
+});
+
+test("群聊中要求 Sun-codex 转告大圣时直接阻断，不把普通文本冒充真实 @", async () => {
+  const handlers = new Map();
+  const replies = [];
+  let runCalled = false;
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+  };
+  const runner = { async run() { runCalled = true; return { text: "不应执行" }; } };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "group-dasheng-unbound-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codex 你@大圣和它说你好" } } });
+  assert.equal(runCalled, false);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.equal(replies.at(-1).finish, true);
+});
+
+test("新的问候语不复用上一轮 Codex session", async () => {
+  const handlers = new Map();
+  let previousSession;
+  const client = { on(event, handler) { handlers.set(event, handler); }, async replyStream() {} };
+  const runner = { async run(_prompt, sessionId) { previousSession = sessionId; return { text: "你好", sessionId: "new-session" }; } };
+  const sessions = { get() { return { codexSessionId: "old-session" }; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "greeting-fresh-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "你好" } } });
+  assert.equal(previousSession, undefined);
 });
 
 test("Agent 池把 Sun-workbd 和 workbuddy 路由到 workbuddy-local MCP", () => {
@@ -90,7 +139,7 @@ test("mixed 消息提取文字并进入统一 Codex 处理链路", async () => {
   };
   const runner = {
     async run(prompt) {
-      assert.match(prompt, /\[用户任务\]\n和大圣说你好/);
+      assert.match(prompt, /\[用户任务\]\n请读取这张图片/);
       assert.match(prompt, /企业微信入站附件/);
       assert.match(prompt, /image:/);
       return { text: "你好，已收到。", sessionId: "session-mixed" };
@@ -120,7 +169,7 @@ test("mixed 消息提取文字并进入统一 Codex 处理链路", async () => {
       mixed: {
         msg_item: [
           { msgtype: "image", image: { url: "ignored" } },
-          { msgtype: "text", text: { content: "和大圣说你好" } },
+          { msgtype: "text", text: { content: "请读取这张图片" } },
         ],
       },
     },
@@ -238,7 +287,7 @@ test("普通回复中的读取依据路径不会被当作产出物发送", async
     msgid: "no-artifact-1",
     msgtype: "text",
     from: { userid: "user-1" },
-    text: { content: "和大圣说你好" },
+    text: { content: "请说明读取依据" },
   } });
   assert.equal(mediaUploads.length, 0);
   assert.match(replies.at(-1).content, /ops-assistant\.md/);
