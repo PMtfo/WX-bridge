@@ -18,6 +18,14 @@
       "status": "bound"
     },
     {
+      "id": "sun-codexh",
+      "displayName": "sun-codexh",
+      "aliases": ["sun-codexh", "Sun-codexh", "Sun codexh", "Codexh"],
+      "type": "bot",
+      "target": { "kind": "agent_pool", "poolId": "sun-local-agent-pool", "status": "registered_pending_entry" },
+      "status": "recognized_unbound"
+    },
+    {
       "id": "dasheng",
       "displayName": "大圣",
       "aliases": ["大圣", "大圣机器人", "大圣 BOT", "Dasheng"],
