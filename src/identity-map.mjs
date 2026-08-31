@@ -25,6 +25,11 @@ export function resolveIdentityMentions(text, identityMap) {
   return matches;
 }
 
+export function resolveUnboundIdentityMentions(text, identityMap) {
+  return resolveIdentityMentions(text, identityMap)
+    .filter((identity) => identity.status === "recognized_unbound");
+}
+
 export function formatIdentityContext({ identityMap, senderId, content }) {
   const mentioned = resolveIdentityMentions(content, identityMap);
   const self = identityMap?.identities?.find((identity) => identity.id === "self");
