@@ -70,3 +70,21 @@ test("Stop Hook 直接提供 last_assistant_message 时仍能发送通知", asyn
   assert.match(output.content, /任务状态：已完成/);
   await fs.rm(root, { recursive: true, force: true });
 });
+
+test("按 Codex 实际 user_message/agent_message 事件提取标题并识别阻塞状态", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-real-events-"));
+  const transcript = path.join(root, "rollout.jsonl");
+  const events = [
+    { payload: { type: "user_message", message: "[本机 Agent 池路由]\n[用户任务]\n你在群里@大圣" } },
+    { payload: { type: "agent_message", message: "**未完成/阻断项**\n暂时没有发送消息。" } },
+    { payload: { type: "task_complete", turn_id: "turn-real", last_agent_message: "**未完成/阻断项**\n暂时没有发送消息。", completed_at: "2026-08-31T15:46:00.000Z" } },
+  ];
+  await fs.writeFile(transcript, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  const result = await run({ session_id: "session-real", transcript_path: transcript }, { root });
+  assert.equal(result.code, 0);
+  const output = JSON.parse(result.stdout);
+  assert.match(output.content, /任务：企业微信群内 @大圣/);
+  assert.match(output.content, /任务状态：失败\/已阻塞/);
+  assert.match(output.content, /后续 Todo：有阻断项，需查看本次 Codex 回复/);
+  await fs.rm(root, { recursive: true, force: true });
+});

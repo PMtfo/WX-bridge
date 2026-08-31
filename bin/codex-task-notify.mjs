@@ -19,6 +19,15 @@ function clip(value, max) {
   return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
 }
 
+function summarizeTask(value) {
+  const task = text(value)
+    .replace(/^@(?:Sun-codexh|Sun-codex|Codexh|Codex)\s*/iu, "")
+    .replace(/^(?:请|麻烦|帮我|帮忙|我想|我要)\s*/u, "");
+  if (/(?:群里|群内)\s*@?\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "企业微信群内 @大圣";
+  if (/(?:呼叫|联系|通知|转告)\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "联系“大圣”机器人";
+  return clip(task || "本机 Codex 任务", MAX_TASK_CHARS);
+}
+
 function timestamp(value) {
   const numeric = typeof value === "number" || /^\d+(?:\.\d+)?$/u.test(String(value || ""));
   const date = value ? new Date(numeric ? Number(value) * 1000 : value) : new Date();
@@ -61,49 +70,70 @@ function findTaskPrompt(events, hookPayload) {
   const userMessages = events.filter((event) => {
     const payload = event?.payload || event;
     const item = payload?.item || {};
-    return payload?.type === "item_completed" && ["UserMessage", "user_message"].includes(item?.type);
+    return payload?.type === "user_message"
+      || (payload?.type === "item_completed" && ["UserMessage", "user_message"].includes(item?.type));
   });
-  const item = userMessages.at(-1)?.payload?.item || {};
+  const event = userMessages.at(-1);
+  const payload = event?.payload || event || {};
+  const item = payload.item || {};
   const content = Array.isArray(item.content) ? item.content : [];
-  const value = content.map((part) => part?.text || part?.content || "").join(" ");
-  const candidate = text(value) || text(hookPayload.prompt) || "本机 Codex 任务";
+  const itemValue = content.map((part) => part?.text || part?.content || "").join(" ");
+  const value = payload.message || payload.prompt || itemValue;
+  const candidate = text(value) || text(hookPayload.prompt) || text(hookPayload.last_user_message) || "本机 Codex 任务";
   return text(candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1] || candidate);
 }
 
 function findLastMessage(events, completion) {
   const completionPayload = completion?.payload || completion || {};
-  return text(completionPayload.last_agent_message)
-    || text(events.filter((event) => {
+  const agentMessages = events.filter((event) => {
       const payload = event?.payload || event;
-      return payload?.type === "item_completed" && payload?.item?.type === "AgentMessage";
-    }).at(-1)?.payload?.item?.content?.map((part) => part?.text || "").join(" "));
+      return payload?.type === "agent_message"
+        || (payload?.type === "item_completed" && payload?.item?.type === "AgentMessage");
+  });
+  const event = agentMessages.at(-1);
+  const payload = event?.payload || event || {};
+  const itemContent = Array.isArray(payload.item?.content)
+    ? payload.item.content.map((part) => part?.text || part?.content || "").join(" ")
+    : "";
+  return text(completionPayload.last_agent_message)
+    || text(payload.message)
+    || text(payload.text)
+    || text(itemContent);
 }
 
-function extractTodo(prompt, finalMessage) {
+function extractTodo(prompt, finalMessage, status) {
   const source = `${prompt}\n${finalMessage}`;
   const matches = [...source.matchAll(/(?:后续(?:的)?\s*todo|todo|下一步|后续工作|待办)\s*[:：\-]?\s*([^\n。；;]{2,240})/giu)]
     .map((match) => clip(match[1].replace(/^[：:：\-\s]+/u, ""), MAX_TODO_CHARS))
     .filter((value) => value && !/^无(?:$|\s)/u.test(value));
-  return matches.at(-1) || "无";
+  if (matches.length) return matches.at(-1);
+  if (status === "失败/已阻塞") {
+    const action = finalMessage.match(/(?:请提供|需要先|如果你要继续[，,]?需要|后续需要|下一步[：:]?)\s*([^\n。；;]{2,240})/iu)?.[1];
+    return action ? clip(action, MAX_TODO_CHARS) : "有阻断项，需查看本次 Codex 回复";
+  }
+  return "无";
 }
 
 function deriveStatus(completion, hookPayload, finalMessage) {
-  if (hookPayload?.stop_hook_active) return "已完成（Stop Hook 重入）";
   const payload = completion?.payload || completion || {};
   const status = text(payload.status || payload.result || "").toLowerCase();
-  if (/fail|error|失败|错误|阻塞|blocked/u.test(status) || /失败|错误|阻塞|无法完成/u.test(finalMessage)) return "失败/已阻塞";
+  const outcome = `${status}\n${finalMessage}`;
+  if (/fail|error|失败|错误|阻塞|blocked|未完成\s*[/／]?\s*阻断项|阻断项|未能(?:实际)?|无法(?:安全)?|不能(?:安全)?|暂时没有(?:发送|完成)|没有发送|未发送|不可达|缺少(?:可用|必要|本地)?(?:入口|配置|身份|凭据)|尚未绑定/u.test(outcome)) return "失败/已阻塞";
   if (/partial|部分/u.test(status)) return "部分完成";
+  if (!finalMessage) return "结果缺失";
+  if (hookPayload?.stop_hook_active) return "已完成（Stop Hook 重入）";
   return "已完成";
 }
 
 function buildNotification({ hookPayload, events, completion }) {
   const finalMessage = findLastMessage(events, completion);
   const prompt = findTaskPrompt(events, hookPayload);
+  const status = deriveStatus(completion, hookPayload, finalMessage);
   return [
     `时间：${timestamp(completion?.payload?.completed_at || completion?.completed_at)}`,
-    `任务：${clip(prompt, MAX_TASK_CHARS)}`,
-    `任务状态：${deriveStatus(completion, hookPayload, finalMessage)}`,
-    `后续 Todo：${extractTodo(prompt, finalMessage)}`,
+    `任务：${summarizeTask(prompt)}`,
+    `任务状态：${status}`,
+    `后续 Todo：${extractTodo(prompt, finalMessage, status)}`,
   ].join("\n");
 }
 

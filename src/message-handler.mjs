@@ -28,7 +28,9 @@ function isCrossAgentContactRequest(text) {
   return /(?:和|跟|向|给|联系|通知|转告|让|请)\s*@?\s*(?:大圣|大圣机器人|Dasheng)(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source)
     || /你\s*@\s*(?:大圣|大圣机器人|Dasheng)\s*(?:和|跟)?\s*(?:它|他)?\s*(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source)
     || /@\s*(?:大圣|大圣机器人|Dasheng)\s*(?:你好|您好|请|帮|处理|执行|回复|查|看)/i.test(source)
-    || /(?:大圣|大圣机器人|Dasheng)\s*(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source);
+    || /(?:大圣|大圣机器人|Dasheng)\s*(?:说|发|发送|联系|沟通|处理|执行|回复|转达|通知|问|查|看)/i.test(source)
+    || /(?:群里|群内)\s*@?\s*(?:大圣|大圣机器人|Dasheng)/i.test(source)
+    || /(?:呼叫|联系|通知|转告|@)\s*(?:大圣|大圣机器人|Dasheng)/i.test(source);
 }
 
 function formatUnboundTargetMessage(identities) {

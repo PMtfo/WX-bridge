@@ -86,6 +86,24 @@ test("群聊中要求 Sun-codex 转告大圣时直接阻断，不把普通文本
   assert.equal(replies.at(-1).finish, true);
 });
 
+test("群里直接要求呼叫或 @大圣时快速阻断，不启动 Codex", async () => {
+  const handlers = new Map();
+  const replies = [];
+  let runCalled = false;
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+  };
+  const runner = { async run() { runCalled = true; return { text: "不应执行" }; } };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "group-dasheng-fast-block-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "你在群里@大圣" } } });
+  assert.equal(runCalled, false);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.equal(replies.at(-1).finish, true);
+});
+
 test("新的问候语不复用上一轮 Codex session", async () => {
   const handlers = new Map();
   let previousSession;
