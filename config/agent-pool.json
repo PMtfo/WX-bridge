@@ -12,6 +12,15 @@
       "status": "bound"
     },
     {
+      "id": "sun-codexh",
+      "displayName": "sun-codexh",
+      "aliases": ["sun-codexh", "Sun-codexh", "Sun codexh", "Codexh"],
+      "role": "pending_agent",
+      "transport": "unbound",
+      "capabilityMode": "unavailable_until_entry_bound",
+      "status": "registered_pending_entry"
+    },
+    {
       "id": "sun-workbd",
       "displayName": "Sun-workbd",
       "aliases": ["Sun-workbd", "Sun workbd", "workbuddy", "WorkBuddy", "Workbd助手", "workbuddy助手"],
@@ -36,6 +45,11 @@
         "mentions": ["Sun-codex", "Codex", "本机Codex"],
         "target": "sun-codex",
         "reason": "显式点名本机 Codex"
+      },
+      {
+        "mentions": ["sun-codexh", "Sun-codexh", "Sun codexh", "Codexh"],
+        "target": "sun-codexh",
+        "reason": "仅识别 sun-codexh；真实调用入口尚未绑定，必须 fail-closed"
       }
     ]
   }
