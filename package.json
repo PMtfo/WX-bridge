@@ -1,0 +1,22 @@
+{
+  "name": "wecom-codex-bridge",
+  "version": "1.0.0",
+  "description": "",
+  "type": "module",
+  "main": "src/index.mjs",
+  "bin": {
+    "wecom-codex-bridge": "bin/bridge.mjs"
+  },
+  "scripts": {
+    "health": "node bin/health.mjs",
+    "start:env": "node bin/run.mjs",
+    "start": "node bin/bridge.mjs",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "@wecom/aibot-node-sdk": "1.0.7"
+  }
+}

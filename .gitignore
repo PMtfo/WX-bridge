@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+data/
+logs/
+node_modules/
+.DS_Store
+.wecom-inbox/
+*.local.json
+*.local.yaml
+*.local.yml
+*.local.toml

@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "identities": [
+    {
+      "id": "self",
+      "displayName": "我",
+      "aliases": ["我", "孙京君", "用户"],
+      "type": "user",
+      "target": { "kind": "current_sender" },
+      "status": "bound"
+    },
+    {
+      "id": "sun-codex",
+      "displayName": "Sun-codex",
+      "aliases": ["Sun-codex", "Sun codex", "Codex", "本机Codex"],
+      "type": "bot",
+      "target": { "kind": "agent_pool", "role": "orchestrator", "poolId": "sun-local-agent-pool" },
+      "status": "bound"
+    },
+    {
+      "id": "dasheng",
+      "displayName": "大圣",
+      "aliases": ["大圣", "大圣机器人", "大圣 BOT", "Dasheng"],
+      "type": "bot",
+      "target": { "kind": "openclaw", "status": "unbound" },
+      "status": "recognized_unbound"
+    },
+    {
+      "id": "ecommerce-live-assistant",
+      "displayName": "电商直播助手",
+      "aliases": ["电商直播助手", "电商直播", "直播助手"],
+      "type": "bot",
+      "target": { "kind": "wecom_bot", "status": "unbound" },
+      "status": "recognized_unbound"
+    },
+    {
+      "id": "ecommerce-yifeichongtian",
+      "displayName": "电商一飞冲天",
+      "aliases": ["电商一飞冲天", "一飞冲天"],
+      "type": "bot",
+      "target": { "kind": "wecom_bot", "status": "unbound" },
+      "status": "recognized_unbound"
+    },
+    {
+      "id": "sun-wiki",
+      "displayName": "Sun-Wiki",
+      "aliases": ["Sun-Wiki", "Sun Wiki", "Wiki机器人"],
+      "type": "bot",
+      "target": { "kind": "wecom_bot", "status": "unbound" },
+      "status": "recognized_unbound"
+    },
+    {
+      "id": "sun-workbd",
+      "displayName": "Sun-workbd",
+      "aliases": ["Sun-workbd", "Sun workbd", "workbuddy", "WorkBuddy", "Workbd助手", "workbuddy助手", "Workbd机器人"],
+      "type": "bot",
+      "target": { "kind": "agent_pool", "poolId": "sun-local-agent-pool", "mcpServer": "workbuddy-local", "capabilityMode": "readonly" },
+      "status": "bound_readonly"
+    }
+  ]
+}

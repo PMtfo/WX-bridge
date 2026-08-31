@@ -1,0 +1,55 @@
+import os from "node:os";
+import path from "node:path";
+
+function required(name) {
+  const value = process.env[name]?.trim();
+  if (!value) throw new Error(`缺少环境变量 ${name}`);
+  return value;
+}
+
+function integer(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (!raw) return fallback;
+  const value = Number.parseInt(raw, 10);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} 必须是 ${min}-${max} 的整数`);
+  }
+  return value;
+}
+
+export function loadConfig({ requireWeCom = true } = {}) {
+  const bridgeRoot = process.env.BRIDGE_ROOT || path.resolve(new URL(".", import.meta.url).pathname, "..");
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const projectRoot = process.env.CODEX_PROJECT_ROOT || "/Users/sunjingjun/Desktop/Codex";
+  const codexCli = process.env.CODEX_CLI_PATH || "/Applications/ChatGPT.app/Contents/Resources/codex";
+  const identityMapPath = process.env.WECOM_IDENTITY_MAP_PATH || path.join(bridgeRoot, "config", "identity-map.json");
+  const agentPoolPath = process.env.WECOM_AGENT_POOL_PATH || path.join(bridgeRoot, "config", "agent-pool.json");
+
+  return {
+    bridgeRoot,
+    codexHome,
+    projectRoot,
+    codexCli,
+    identityMapPath,
+    agentPoolPath,
+    codexModel: process.env.CODEX_MODEL || "openai-gpt-5.6-luna",
+    codexReasoningEffort: process.env.CODEX_REASONING_EFFORT || "xhigh",
+    codexServiceTier: process.env.CODEX_SERVICE_TIER || "fast",
+    botId: requireWeCom ? required("WECOM_BOT_ID") : process.env.WECOM_BOT_ID || "",
+    botSecret: requireWeCom ? required("WECOM_BOT_SECRET") : process.env.WECOM_BOT_SECRET || "",
+    codexSandbox: process.env.CODEX_SANDBOX || "workspace-write",
+    codexApproval: process.env.CODEX_APPROVAL || "never",
+    skipGitRepoCheck: !/^(0|false|no)$/i.test(process.env.CODEX_SKIP_GIT_REPO_CHECK || "true"),
+    maxConcurrent: integer("CODEX_MAX_CONCURRENT", 1, 1, 4),
+    taskTimeoutMs: integer("CODEX_TASK_TIMEOUT_MS", 15 * 60 * 1000, 30_000, 60 * 60 * 1000),
+    maxReplyChars: integer("WECOM_MAX_REPLY_CHARS", 18_000, 1_000, 20_000),
+    artifactMaxFiles: integer("WECOM_ARTIFACT_MAX_FILES", 20, 1, 100),
+    artifactMaxFileBytes: integer("WECOM_ARTIFACT_MAX_FILE_BYTES", 50 * 1024 * 1024, 1, 50 * 1024 * 1024),
+    artifactMaxTotalBytes: integer("WECOM_ARTIFACT_MAX_TOTAL_BYTES", 100 * 1024 * 1024, 1, 500 * 1024 * 1024),
+    inboundMediaMaxFiles: integer("WECOM_INBOUND_MEDIA_MAX_FILES", 10, 1, 50),
+    inboundMediaMaxFileBytes: integer("WECOM_INBOUND_MEDIA_MAX_FILE_BYTES", 50 * 1024 * 1024, 1, 500 * 1024 * 1024),
+    inboundMediaMaxTotalBytes: integer("WECOM_INBOUND_MEDIA_MAX_TOTAL_BYTES", 100 * 1024 * 1024, 1, 1_000 * 1024 * 1024),
+    sessionTtlMs: integer("CODEX_SESSION_TTL_MS", 24 * 60 * 60 * 1000, 60_000, 30 * 24 * 60 * 60 * 1000),
+    dryRun: /^(1|true|yes)$/i.test(process.env.BRIDGE_DRY_RUN || ""),
+  };
+}

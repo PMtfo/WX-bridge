@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "poolId": "sun-local-agent-pool",
+  "orchestrator": "sun-codex",
+  "members": [
+    {
+      "id": "sun-codex",
+      "displayName": "Sun-codex",
+      "aliases": ["Sun-codex", "Codex", "本机Codex"],
+      "role": "orchestrator",
+      "transport": "local_codex_cli",
+      "status": "bound"
+    },
+    {
+      "id": "sun-workbd",
+      "displayName": "Sun-workbd",
+      "aliases": ["Sun-workbd", "Sun workbd", "workbuddy", "WorkBuddy", "Workbd助手", "workbuddy助手"],
+      "role": "workbuddy_agent",
+      "transport": "mcp",
+      "mcpServer": "workbuddy-local",
+      "entrypoint": "/Users/sunjingjun/agent-bootstrap/_registry/codex/workbuddy_dynamic_stdio.py",
+      "capabilityMode": "readonly",
+      "status": "bound_readonly"
+    }
+  ],
+  "routing": {
+    "default": "sun-codex",
+    "explicitDelegationRequired": true,
+    "rules": [
+      {
+        "mentions": ["Sun-workbd", "workbuddy", "WorkBuddy", "Workbd助手", "workbuddy助手"],
+        "target": "sun-workbd",
+        "reason": "显式点名 WorkBuddy 才路由到 workbuddy-local MCP"
+      },
+      {
+        "mentions": ["Sun-codex", "Codex", "本机Codex"],
+        "target": "sun-codex",
+        "reason": "显式点名本机 Codex"
+      }
+    ]
+  }
+}

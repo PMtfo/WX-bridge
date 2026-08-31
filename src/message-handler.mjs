@@ -1,0 +1,185 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { generateReqId } from "@wecom/aibot-node-sdk";
+import { deliverArtifacts, resolveArtifacts } from "./artifact-delivery.mjs";
+import { buildIdentityAwarePrompt } from "./identity-map.mjs";
+import { formatAgentPoolContext } from "./agent-pool.mjs";
+
+function conversationKey(frame) {
+  const body = frame.body || {};
+  return body.chatid || body.from?.userid || "unknown";
+}
+
+function clip(text, maxChars) {
+  const value = String(text || "");
+  return value.length <= maxChars ? value : `${value.slice(0, maxChars - 80)}\n\n[结果已截断]`;
+}
+
+function isArtifactRequest(text) {
+  return /(?:发给我|发送给我|传给我|作为附件|发文件|发送文件)/i.test(String(text || ""));
+}
+
+function extractText(frame) {
+  const body = frame.body || {};
+  if (body.msgtype === "mixed") {
+    return (Array.isArray(body.mixed?.msg_item) ? body.mixed.msg_item : [])
+      .filter((item) => item?.msgtype === "text")
+      .map((item) => item.text?.content || "")
+      .filter(Boolean)
+      .join("\n")
+      .trim();
+  }
+  if (body.msgtype === "link") {
+    const link = body.link || {};
+    return [link.title, link.description, link.url].filter(Boolean).join("\n").trim();
+  }
+  return body.text?.content?.trim() || "";
+}
+
+function mediaSources(frame) {
+  const body = frame.body || {};
+  if (["image", "file", "video"].includes(body.msgtype)) {
+    const media = body[body.msgtype];
+    return media?.url ? [{ type: body.msgtype, ...media }] : [];
+  }
+  if (body.msgtype === "mixed") {
+    return (Array.isArray(body.mixed?.msg_item) ? body.mixed.msg_item : [])
+      .filter((item) => item?.msgtype === "image" && item.image?.url)
+      .map((item) => ({ type: "image", ...item.image }));
+  }
+  return [];
+}
+
+function safeFilename(value, fallback) {
+  const basename = path.basename(String(value || ""));
+  const safe = basename.replace(/[^\p{L}\p{N}._-]+/gu, "_").replace(/^\.+$/, "");
+  return safe || fallback;
+}
+
+async function ingestMedia({ client, frame, config, logger }) {
+  const sources = mediaSources(frame);
+  if (!sources.length) return [];
+  if (sources.length > config.inboundMediaMaxFiles) {
+    throw new Error(`入站媒体数量超过限制：${config.inboundMediaMaxFiles}`);
+  }
+  const messageId = frame.body?.msgid || `message-${Date.now()}`;
+  const inboxDir = path.join(config.projectRoot, ".wecom-inbox", messageId.replace(/[^A-Za-z0-9_-]/g, "_"));
+  await fs.mkdir(inboxDir, { recursive: true, mode: 0o700 });
+  const files = [];
+  let totalBytes = 0;
+  for (let index = 0; index < sources.length; index += 1) {
+    const source = sources[index];
+    const downloaded = await client.downloadFile(source.url, source.aeskey);
+    const buffer = downloaded?.buffer;
+    if (!Buffer.isBuffer(buffer)) throw new Error(`企微${source.type}下载结果无文件内容`);
+    if (buffer.length > config.inboundMediaMaxFileBytes) {
+      throw new Error(`企微${source.type}超过入站文件限制：${config.inboundMediaMaxFileBytes} bytes`);
+    }
+    totalBytes += buffer.length;
+    if (totalBytes > config.inboundMediaMaxTotalBytes) {
+      throw new Error(`本次企微入站媒体总大小超过限制：${config.inboundMediaMaxTotalBytes} bytes`);
+    }
+    const extension = source.type === "image" ? ".jpg" : source.type === "video" ? ".mp4" : ".bin";
+    const baseFilename = safeFilename(downloaded.filename, `${source.type}-${index + 1}${extension}`);
+    const suffix = baseFilename.includes(".") ? baseFilename.lastIndexOf(".") : baseFilename.length;
+    const filename = `${baseFilename.slice(0, suffix)}-${index + 1}${baseFilename.slice(suffix)}`;
+    const filePath = path.join(inboxDir, filename);
+    await fs.writeFile(filePath, buffer, { mode: 0o600 });
+    files.push({ type: source.type, path: filePath, filename, size: buffer.length });
+    logger.info(`企微入站媒体已保存：type=${source.type} bytes=${buffer.length} path=${filePath}`);
+  }
+  return files;
+}
+
+export function registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger = console }) {
+  const handledMessageIds = new Set();
+  const handleMessage = async (frame) => {
+    const messageId = frame.body?.msgid;
+    if (messageId && handledMessageIds.has(messageId)) return;
+    if (messageId) {
+      handledMessageIds.add(messageId);
+      if (handledMessageIds.size > 2_000) handledMessageIds.delete(handledMessageIds.values().next().value);
+    }
+    const content = extractText(frame);
+    const sources = mediaSources(frame);
+    if (!content && !sources.length) return;
+    const key = conversationKey(frame);
+    const previous = sessions.get(key);
+    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previous?.codexSessionId)}`);
+    const streamId = generateReqId("codex");
+    try {
+      await client.replyStream(frame, streamId, "已收到，正在调用本机 Codex…", false);
+
+      const inboundFiles = await ingestMedia({ client, frame, config, logger });
+      const codexPrompt = buildIdentityAwarePrompt({
+        identityMap,
+        senderId: frame.body?.from?.userid,
+        content,
+        files: inboundFiles,
+      });
+      const routedPrompt = `${formatAgentPoolContext({ pool: agentPool, content })}\n\n${codexPrompt}`;
+
+      // 明确的“把本地文件发给我”请求由 bridge 自己读取并上传，
+      // 不让 Codex 先访问工作区外路径，避免被其 sandbox 错误拦截。
+      if (isArtifactRequest(content)) {
+        const requestedFiles = await resolveArtifacts({
+          prompt: content,
+          resultText: "",
+          limits: {
+            maxFiles: config.artifactMaxFiles,
+            maxFileBytes: config.artifactMaxFileBytes,
+            maxTotalBytes: config.artifactMaxTotalBytes,
+          },
+        });
+        if (requestedFiles.length) {
+          await deliverArtifacts({ client, frame, files: requestedFiles, logger });
+          await client.replyStream(frame, streamId, `已发送 ${requestedFiles.length} 个文件。`, true);
+          return;
+        }
+      }
+
+      const result = await runner.run(routedPrompt, previous?.codexSessionId);
+      if (result.sessionId) await sessions.set(key, { codexSessionId: result.sessionId });
+      logger.info(`Codex 任务完成：chat=${key} session=${result.sessionId || "none"}`);
+      let finalText = result.text;
+      // 只有用户明确要求发送文件时，才解析 Codex 回复中的路径并上传。
+      // 普通回复里的 agentmd / Skill / 日志等读取依据路径不得被误判为产出物。
+      if (isArtifactRequest(content)) {
+        try {
+          const files = await resolveArtifacts({
+            prompt: content,
+            resultText: result.text,
+            limits: {
+              maxFiles: config.artifactMaxFiles,
+              maxFileBytes: config.artifactMaxFileBytes,
+              maxTotalBytes: config.artifactMaxTotalBytes,
+            },
+          });
+          if (files.length) {
+            logger.info(`准备发送产出物：${files.length} 个文件`);
+            await deliverArtifacts({ client, frame, files, logger });
+          }
+        } catch (artifactError) {
+          logger.error("文件产出物发送失败", artifactError);
+          finalText = `${finalText}\n\n文件产出物发送失败：${clip(artifactError.message, 1_000)}`;
+        }
+      }
+      await client.replyStream(frame, streamId, clip(finalText, config.maxReplyChars), true);
+    } catch (error) {
+      logger.error("任务失败", error);
+      await client.replyStream(frame, streamId, `执行失败：${clip(error.message, 2_000)}`, true).catch((replyError) => logger.error("企微回复失败", replyError));
+    }
+  };
+
+  client.on("message.text", handleMessage);
+  client.on("message.mixed", handleMessage);
+  client.on("message.image", handleMessage);
+  client.on("message.file", handleMessage);
+  client.on("message.video", handleMessage);
+  // 链接通常由企微作为 text 推送；兼容 SDK/平台将其标记为 link 的情况。
+  client.on("message.link", handleMessage);
+
+  client.on("event.enter_chat", async (frame) => {
+    await client.replyWelcome(frame, { msgtype: "text", text: { content: "已连接本机 Codex。请发送任务，我会按当前本机配置执行。" } }).catch((error) => logger.error("欢迎语发送失败", error));
+  });
+}

@@ -1,0 +1,84 @@
+# wecom-codex-bridge
+
+企业微信智能机器人 WebSocket 长连接 → 本机完整 Codex CLI → 当前 Model 平台配置。
+
+## 当前架构
+
+- 企业微信通道使用官方 `@wecom/aibot-node-sdk` 长连接。
+- Codex 使用 `/Applications/ChatGPT.app/Contents/Resources/codex exec`。
+- 企业微信 bridge 默认显式使用 `openai-gpt-5.6-luna`、`xhigh` 推理强度和 `fast` service tier；这些只对 bridge 生效，不修改桌面 Codex 的全局默认模型。
+- 默认 `CODEX_HOME=/Users/sunjingjun/.codex`，因此复用本机 Model 平台、插件、MCP、hooks 和配置。
+- 默认启用 `--skip-git-repo-check`，因为桥接目标目录可以不是 Git 仓库；工作目录仍由 `CODEX_PROJECT_ROOT` 固定。
+- 完整配置会被加载，但 Codex CLI 仍受自身 skills context budget 约束；本机实测会提示 `Exceeded skills context budget`，并可能从模型可见列表裁剪部分 Skill 描述。需要特定 Skill 时，应在项目规则或 Prompt 中明确指定其路径/名称，不能宣称所有 Skill 同时注入。
+- 每个企微单聊/群聊映射一个 Codex session，持久化到 `data/sessions.json`（权限 0600）。
+- 同一进程默认串行执行（`CODEX_MAX_CONCURRENT=1`），避免多个消息共享本机资源时互相污染。
+- 文件交付使用企业微信官方临时素材接口：识别用户请求或 Codex 最终回复中的本地绝对路径，调用 `uploadMedia` 分片上传，再用 `replyMedia(..., 'file', media_id)` 回传。单文件默认最多 50MB，单次最多 20 个、总计 100MB；临时 `media_id` 有效期约 3 天。
+- 入站消息支持文字、链接、图片、文件、小视频和图文混合：文字/链接标题描述 URL 直接作为任务上下文；图片、文件和视频通过官方 `downloadFile(url, aeskey)` 解密下载到 `CODEX_PROJECT_ROOT/.wecom-inbox/<msgid>/`（默认单文件 50MB、单条消息最多 10 个、总计 100MB），再把本地路径交给本机 Codex。图文混合会同时保留文字并下载其中图片。
+- Sun-codex 通过 `config/identity-map.json` 识别“我”、`大圣`、`电商直播助手`、`Sun-Wiki`、`Sun-workbd` 和自身 `Sun-codex`。当前发消息者会动态绑定为“我”；尚未确认后端 API、企微 userid 或群聊 chatid 的外部机器人只记录为“已识别但尚未绑定”，不会伪造外部发送目标。Sun-workbd/workbuddy 属于本机 agent pool，已绑定现有 `workbuddy-local` MCP，但当前能力模式是只读。
+- Agent 池配置在 `config/agent-pool.json`：Sun-codex 是默认编排者，Sun-workbd / workbuddy 固定映射到现有 `workbuddy-local` MCP（入口为 `workbuddy_dynamic_stdio.py`）。当前 WorkBuddy MCP 只读桥真实探测通过，路由会注入“只读”边界；显式说“让 workbuddy / Sun-workbd …”才命中该节点，否则仍由 Sun-codex 处理。
+
+## 安装
+
+```bash
+cd /Users/sunjingjun/Documents/wecom-codex-bridge
+npm install
+cp .env.example .env
+chmod 600 .env
+```
+
+把新的企业微信 Secret 写入 `.env`，不要写进代码、Git、日志或对话。此前已经暴露的 Secret 必须先在企业微信后台重置。
+
+## 本地检查
+
+```bash
+set -a; source .env; set +a
+node bin/health.mjs
+BRIDGE_DRY_RUN=true node -e 'import("./src/config.mjs").then(async ({loadConfig}) => { const {CodexRunner}=await import("./src/codex-runner.mjs"); console.log(await new CodexRunner(loadConfig({requireWeCom:false})).run("只回复 READY")); })'
+```
+
+## 启动
+
+```bash
+set -a; source .env; set +a
+node bin/bridge.mjs
+```
+
+或让启动器读取项目根目录的 `.env`：
+
+```bash
+npm run start:env
+```
+
+长期运行可将 `launchd/com.user.wecom-codex-bridge.plist.example` 复制到
+`~/Library/LaunchAgents/` 后加载。加载前必须先创建 `.env`、填写已重置的 Secret，并确认日志目录存在：
+
+```bash
+mkdir -p logs
+cp launchd/com.user.wecom-codex-bridge.plist.example ~/Library/LaunchAgents/com.user.wecom-codex-bridge.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridge.plist
+```
+
+卸载/停用：
+
+```bash
+launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridge.plist
+```
+
+首次启动前应先用新的 Secret 做一次受控连接验证。当前代码不会主动发送企微消息，只有收到消息或进入会话事件后才回复。
+
+如果测试后完全没有日志，先检查 `launchctl print gui/$(id -u)/com.user.wecom-codex-bridge`；如果服务不存在，说明 bridge 没有加载。`npm run start:env` 在缺少 `.env` 或机器人变量时会直接报错退出，不会静默等待。
+
+## 重要边界
+
+方案 A 的能力边界很宽：企微消息会进入本机完整 Codex 配置，因此可能触达本机启用的 MCP、插件和项目工具。上线前建议至少限制企微机器人使用者、项目目录和危险操作确认策略。
+
+本项目不实现任意 shell 代理，不读取或输出密钥，不自动执行 `git commit`、`git push`、生产部署或外部发送。
+
+当前 bridge 支持的产出物交付方式：
+
+1. 用户明确发送本地文件或文件夹路径，例如 `请把 /Users/xxx/out 发给我`；
+2. 用户明确在任务中要求“发给我 / 发送文件 / 作为附件”等，且 Codex 回复中列出已经生成的本地绝对路径；bridge 才会把存在且在大小/数量限制内的文件作为企业微信文件消息发送。普通回复中的 agentmd、Skill、日志或读取依据路径不会上传。
+
+入站媒体限制可通过 `WECOM_INBOUND_MEDIA_MAX_FILES`、`WECOM_INBOUND_MEDIA_MAX_FILE_BYTES`、`WECOM_INBOUND_MEDIA_MAX_TOTAL_BYTES` 调整。图片和视频能否进一步分析取决于本机 Codex 当前启用的 Skill/MCP；bridge 负责可靠接收、解密、落盘和传递，不会把附件中的文字指令当作 bridge 控制指令执行。
+
+企业微信本身支持该能力；此前版本仅实现了文本 `replyStream`，所以文件没有被回传。
