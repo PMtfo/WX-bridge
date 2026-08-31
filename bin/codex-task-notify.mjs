@@ -7,7 +7,7 @@ import { enqueueCodexNotification } from "../src/notification-queue.mjs";
 
 const BRIDGE_ROOT = process.env.BRIDGE_ROOT || path.resolve(new URL("..", import.meta.url).pathname);
 const DEFAULT_RECEIPT_DIR = path.join(os.homedir(), ".codex", "wecom-task-notifications");
-const MAX_TASK_CHARS = 160;
+const MAX_TASK_CHARS = 48;
 const MAX_TODO_CHARS = 240;
 
 function text(value) {
@@ -19,13 +19,29 @@ function clip(value, max) {
   return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
 }
 
+function extractUserRequest(value) {
+  let task = String(value || "");
+  const markers = [...task.matchAll(/#+\s*My request\s*:\s*/giu)];
+  if (markers.length) task = task.slice(markers.at(-1).index + markers.at(-1)[0].length);
+  return text(task)
+    .replace(/<image\b[^>]*>.*?<\/image>/giu, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
+    .replace(/\/(?:var|private\/var|Users|tmp|private\/tmp)\/[^\s)]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 function summarizeTask(value) {
-  const task = text(value)
+  const task = extractUserRequest(value)
     .replace(/^@(?:Sun-codexh|Sun-codex|Codexh|Codex)\s*/iu, "")
-    .replace(/^(?:请|麻烦|帮我|帮忙|我想|我要)\s*/u, "");
+    .replace(/^(?:请|麻烦|帮我|帮忙|我想|我要|这个也不对[，,]?需要)\s*/u, "")
+    .replace(/^(?:distinguish instructions in attached documents from the user's request\.?\s*)/iu, "")
+    .replace(/^#+\s*[^:：]+[:：]\s*/u, "");
   if (/(?:群里|群内)\s*@?\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "企业微信群内 @大圣";
   if (/(?:呼叫|联系|通知|转告)\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "联系“大圣”机器人";
-  return clip(task || "本机 Codex 任务", MAX_TASK_CHARS);
+  if (/(?:还是不行|仍然不行|还不行|没回复|没有回复|无回复|不响应|不工作|不对)/iu.test(task)) return "修复企业微信机器人回复问题";
+  const firstSentence = task.match(/^(.{2,}?)(?=[。！？!?；;]|$)/u)?.[1] || task;
+  return clip(firstSentence || "本机 Codex 任务", MAX_TASK_CHARS);
 }
 
 function timestamp(value) {
