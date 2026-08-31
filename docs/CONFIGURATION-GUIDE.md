@@ -44,7 +44,7 @@ CODEX_CLI_PATH=/Applications/ChatGPT.app/Contents/Resources/codex
 CODEX_MODEL=openai-gpt-5.6-luna
 CODEX_REASONING_EFFORT=xhigh
 CODEX_SERVICE_TIER=fast
-CODEX_SANDBOX=workspace-write
+CODEX_SANDBOX=danger-full-access
 CODEX_APPROVAL=never
 CODEX_SKIP_GIT_REPO_CHECK=true
 CODEX_MAX_CONCURRENT=1
@@ -178,7 +178,7 @@ tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log
 
 ## 11. 本机 Codex 完成通知
 
-本机全局 `/Users/sunjingjun/.codex/hooks.json` 已登记 `Stop` Hook：任务结束时读取 Codex 的 Stop 输入和 rollout，生成以下模板并通过已授权的 `wecom-cli` 发给“孙京君”：
+本机全局 `/Users/sunjingjun/.codex/hooks.json` 已登记 `Stop` Hook：任务结束时读取 Codex 的 Stop 输入和 rollout，生成以下模板并写入本机 bridge 通知队列，再由已认证的企业微信 WebSocket bridge 发给“孙京君”：
 
 ```text
 时间：YYYY-MM-DD HH:mm
@@ -187,9 +187,9 @@ tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log
 后续 Todo：<无或简述>
 ```
 
-通知脚本是 `bin/codex-task-notify.mjs`。它使用 `sessions list` 动态解析当前授权真人会话，不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败只记录 stderr，不会改变 Codex 任务结果；同一个 `session_id + turn_id` 只发送一次。
+通知脚本是 `bin/codex-task-notify.mjs`。它使用本机 bridge 已配置的通知目标，不写入 Secret、Webhook、Cookie 或企微内部 ID；Stop Hook 写队列失败只记录 stderr，不会改变 Codex 任务结果；bridge 发送失败会保留队列并重试；同一个 `session_id + turn_id` 只入队一次。
 
-新增或修改 Hook 后，需要重启 Codex Desktop/CLI 进程使配置重新加载。`codex exec --ephemeral` 不保留 rollout，不能作为全局完成通知的验证入口；验证应使用正常的非 ephemeral 任务或直接向脚本注入 Stop Hook fixture。
+Hook 配置位于 `~/.codex/hooks.json`；新增或修改 Hook 后，需要在 Codex `/hooks` 中审核/信任，并重启 Codex Desktop/CLI 进程使配置重新加载。`codex exec --ephemeral` 不保留 rollout，不能作为全局完成通知的验证入口；验证应使用正常的非 ephemeral 任务或直接向脚本注入 Stop Hook fixture。
 
 ## 12. 卸载
 

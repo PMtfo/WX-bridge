@@ -3,8 +3,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { enqueueCodexNotification } from "../src/notification-queue.mjs";
 
+const BRIDGE_ROOT = process.env.BRIDGE_ROOT || path.resolve(new URL("..", import.meta.url).pathname);
 const DEFAULT_RECEIPT_DIR = path.join(os.homedir(), ".codex", "wecom-task-notifications");
 const MAX_TASK_CHARS = 160;
 const MAX_TODO_CHARS = 240;
@@ -24,16 +25,8 @@ function timestamp(value) {
   if (Number.isNaN(date.getTime())) return timestamp();
   const parts = new Intl.DateTimeFormat("zh-CN", {
     timeZone: process.env.WECOM_NOTIFY_TIMEZONE || "Asia/Shanghai",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(date).reduce((result, part) => {
-    result[part.type] = part.value;
-    return result;
-  }, {});
+    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(date).reduce((result, part) => { result[part.type] = part.value; return result; }, {});
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
@@ -47,7 +40,7 @@ function findCompletion(events, sessionId) {
   return [...events].reverse().find((event) => {
     const payload = event?.payload || event;
     return payload?.type === "task_complete"
-      && (!sessionId || !payload.thread_id && !payload.session_id
+      && (!sessionId || (!payload.thread_id && !payload.session_id)
         || payload.thread_id === sessionId || payload.session_id === sessionId);
   });
 }
@@ -55,30 +48,26 @@ function findCompletion(events, sessionId) {
 function completionFromStopPayload(payload) {
   const lastMessage = text(payload.last_assistant_message);
   if (!lastMessage) return undefined;
-  return {
-    payload: {
-      type: "task_complete",
-      thread_id: text(payload.session_id),
-      turn_id: text(payload.turn_id) || text(payload.last_assistant_message).slice(0, 64),
-      last_agent_message: lastMessage,
-      completed_at: payload.completed_at || new Date().toISOString(),
-    },
-  };
+  return { payload: {
+    type: "task_complete",
+    thread_id: text(payload.session_id),
+    turn_id: text(payload.turn_id) || lastMessage.slice(0, 64),
+    last_agent_message: lastMessage,
+    completed_at: payload.completed_at || new Date().toISOString(),
+  } };
 }
 
 function findTaskPrompt(events, hookPayload) {
   const userMessages = events.filter((event) => {
     const payload = event?.payload || event;
     const item = payload?.item || {};
-    return payload?.type === "item_completed"
-      && ["UserMessage", "user_message"].includes(item?.type);
+    return payload?.type === "item_completed" && ["UserMessage", "user_message"].includes(item?.type);
   });
   const item = userMessages.at(-1)?.payload?.item || {};
   const content = Array.isArray(item.content) ? item.content : [];
   const value = content.map((part) => part?.text || part?.content || "").join(" ");
   const candidate = text(value) || text(hookPayload.prompt) || "本机 Codex 任务";
-  const taskSection = candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1];
-  return text(taskSection || candidate);
+  return text(candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1] || candidate);
 }
 
 function findLastMessage(events, completion) {
@@ -93,7 +82,7 @@ function findLastMessage(events, completion) {
 function extractTodo(prompt, finalMessage) {
   const source = `${prompt}\n${finalMessage}`;
   const matches = [...source.matchAll(/(?:后续(?:的)?\s*todo|todo|下一步|后续工作|待办)\s*[:：\-]?\s*([^\n。；;]{2,240})/giu)]
-    .map((match) => clip(match[1], MAX_TODO_CHARS))
+    .map((match) => clip(match[1].replace(/^[：:：\-\s]+/u, ""), MAX_TODO_CHARS))
     .filter((value) => value && !/^无(?:$|\s)/u.test(value));
   return matches.at(-1) || "无";
 }
@@ -109,67 +98,19 @@ function deriveStatus(completion, hookPayload, finalMessage) {
 
 function buildNotification({ hookPayload, events, completion }) {
   const finalMessage = findLastMessage(events, completion);
-  const task = clip(findTaskPrompt(events, hookPayload), MAX_TASK_CHARS);
-  const todo = extractTodo(findTaskPrompt(events, hookPayload), finalMessage);
+  const prompt = findTaskPrompt(events, hookPayload);
   return [
     `时间：${timestamp(completion?.payload?.completed_at || completion?.completed_at)}`,
-    `任务：${task}`,
+    `任务：${clip(prompt, MAX_TASK_CHARS)}`,
     `任务状态：${deriveStatus(completion, hookPayload, finalMessage)}`,
-    `后续 Todo：${todo}`,
+    `后续 Todo：${extractTodo(prompt, finalMessage)}`,
   ].join("\n");
-}
-
-async function readJson(pathname) {
-  return JSON.parse(await fs.readFile(pathname, "utf8"));
 }
 
 async function readHookInput() {
   const chunks = [];
   for await (const chunk of process.stdin) chunks.push(chunk);
   try { return JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return {}; }
-}
-
-async function sendWeCom(content) {
-  const target = process.env.WECOM_NOTIFY_TARGET || "me";
-  const args = ["message", "aibot", "send", "--json"];
-  const payload = { msg_type: "markdown", markdown: { content } };
-  payload.chat_id = target === "me" ? await resolveAuthorizedChatId() : target;
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.env.WECOM_CLI_PATH || "wecom-cli", [...args, JSON.stringify(payload)], {
-      env: { ...process.env },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (code) => code === 0 ? resolve(stdout.trim()) : reject(new Error(`wecom-cli 退出码 ${code}: ${text(stderr || stdout)}`)));
-  });
-}
-
-async function resolveAuthorizedChatId() {
-  const cli = process.env.WECOM_CLI_PATH || "wecom-cli";
-  return new Promise((resolve, reject) => {
-    const child = spawn(cli, ["message", "aibot", "sessions", "list"], { env: { ...process.env }, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += chunk; });
-    child.stderr.on("data", (chunk) => { stderr += chunk; });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code !== 0) return reject(new Error(`无法读取企微授权身份：${text(stderr || stdout)}`));
-      try {
-        const body = JSON.parse(stdout);
-        const matches = (body.sessions || []).filter((item) => item.chat_name === "孙京君");
-        if (matches.length !== 1 || !matches[0].chat_id) return reject(new Error("企微当前没有唯一的授权真人会话"));
-        // 只在本机进程内传递本次 sessions list 返回的 chat_id，不写入通知、日志或仓库。
-        resolve(matches[0].chat_id);
-      } catch (error) {
-        reject(new Error(`企微会话列表不是有效 JSON：${error.message}`));
-      }
-    });
-  });
 }
 
 async function processPayload(payload, { send = true } = {}) {
@@ -179,19 +120,29 @@ async function processPayload(payload, { send = true } = {}) {
   const completion = findCompletion(events, text(payload.session_id)) || completionFromStopPayload(payload);
   if (!completion) return { sent: false, skipped: "未找到 task_complete" };
   const completionPayload = completion.payload || completion;
-  const key = `${text(payload.session_id) || text(completionPayload.thread_id) || "unknown"}:${text(completionPayload.turn_id) || text(completionPayload.completed_at)}`;
+  const sessionId = text(payload.session_id) || text(completionPayload.thread_id) || "unknown";
+  const turnId = text(payload.turn_id) || text(completionPayload.turn_id) || text(completionPayload.completed_at);
+  const key = `${sessionId}:${turnId}`;
   const receiptDir = process.env.WECOM_NOTIFY_RECEIPT_DIR || DEFAULT_RECEIPT_DIR;
   const receiptPath = path.join(receiptDir, `${key.replace(/[^A-Za-z0-9._-]/g, "_")}.json`);
-  try {
-    await fs.access(receiptPath);
-    return { sent: false, skipped: "已通知", receiptPath };
-  } catch {}
+  try { await fs.access(receiptPath); return { sent: false, skipped: "已通知", receiptPath }; } catch {}
   const content = buildNotification({ hookPayload: payload, events, completion });
   if (process.env.WECOM_NOTIFY_DRY_RUN === "1" || !send) return { sent: false, dryRun: true, content, receiptPath };
-  await sendWeCom(content);
+  const queued = await enqueueCodexNotification({
+    bridgeRoot: BRIDGE_ROOT,
+    payload: {
+      source: "codex-stop-hook",
+      chatId: process.env.WECOM_NOTIFY_CHAT_ID || "sunjingjun",
+      dedupKey: key,
+      sessionId,
+      turnId,
+      content,
+      createdAt: new Date().toISOString(),
+    },
+  });
   await fs.mkdir(receiptDir, { recursive: true, mode: 0o700 });
-  await fs.writeFile(receiptPath, JSON.stringify({ key, sentAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
-  return { sent: true, content, receiptPath };
+  await fs.writeFile(receiptPath, JSON.stringify({ key, queuedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+  return { sent: false, queued: queued.queued, content, receiptPath };
 }
 
 const args = new Set(process.argv.slice(2));
@@ -200,6 +151,5 @@ try {
   const result = await processPayload(payload, { send: !args.has("--dry-run") });
   if (process.env.WECOM_NOTIFY_VERBOSE === "1" || args.has("--dry-run")) process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
 } catch (error) {
-  // 通知失败不能覆盖 Codex 的真实任务结果；只写 stderr 并以 0 退出。
   process.stderr.write(`[wecom-codex-task-notify] ${error?.stack || error}\n`);
 }

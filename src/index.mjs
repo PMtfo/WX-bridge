@@ -1,4 +1,3 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import AiBot from "@wecom/aibot-node-sdk";
 import { loadConfig } from "./config.mjs";
@@ -7,6 +6,7 @@ import { registerMessageHandlers } from "./message-handler.mjs";
 import { SessionStore } from "./session-store.mjs";
 import { loadIdentityMap } from "./identity-map.mjs";
 import { loadAgentPool } from "./agent-pool.mjs";
+import { flushCodexNotifications } from "./notification-queue.mjs";
 
 const logger = console;
 
@@ -43,7 +43,21 @@ async function main() {
   }
   registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger });
   client.connect();
-  const stop = () => { client.disconnect(); process.exit(0); };
+  const flushNotifications = () => flushCodexNotifications({
+    bridgeRoot: config.bridgeRoot,
+    send: async (notification) => {
+      const chatId = notification.chatId || config.wecomNotifyChatId || "sunjingjun";
+      if (!chatId) throw new Error("未配置企业微信通知目标");
+      await client.sendMessage(chatId, {
+        msgtype: "markdown",
+        markdown: { content: notification.content },
+      });
+    },
+    logger,
+  }).catch((error) => logger.error("Codex 通知队列处理失败", error));
+  const notificationTimer = setInterval(flushNotifications, 1_000);
+  flushNotifications();
+  const stop = () => { clearInterval(notificationTimer); client.disconnect(); process.exit(0); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }
