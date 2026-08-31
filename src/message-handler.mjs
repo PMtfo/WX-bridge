@@ -35,7 +35,7 @@ function isCrossAgentContactRequest(text) {
 
 function formatUnboundTargetMessage(identities) {
   const names = identities.map((identity) => `“${identity.displayName}”`).join("、");
-  return `暂时无法联系${names}：当前只识别到机器人名称，还没有绑定可调用的真实入口。\n\n请提供以下任一项后再试：\n- 大圣对应的独立 API / MCP 入口；\n- 大圣与 Sun-codex 共同所在的企微群；\n- 已经和大圣产生过消息往来的企微会话。\n\n我不会仅凭名称伪造收件人，也不会把当前 Sun-codex 会话当作大圣。`;
+  return `暂时无法联系${names}：已确认这是企业微信群，但当前本机 SDK/API 没有可用的跨机器人 @ 或发送入口。\n\n我不会把普通文本冒充成真实 @，也不会把当前 Sun-codexh 会话当作大圣。请提供大圣可调用的独立 API、MCP 或其他明确入口后再试。`;
 }
 
 function extractText(frame) {
@@ -129,16 +129,19 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
       : [];
     const freshConversation = isGreeting(content);
     const previousSessionId = freshConversation ? undefined : previous?.codexSessionId;
-    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation}`);
     const streamId = generateReqId("codex");
     try {
-      await client.replyStream(frame, streamId, "已收到，正在调用本机 Codex…", false);
-
-      const inboundFiles = await ingestMedia({ client, frame, config, logger });
+      // 跨机器人联系请求不能交给 Codex 猜测或伪造收件人；尤其是群聊入站文本
+      // 自带的 @Sun-codexh 不应被视为另一个未绑定机器人。
       if (unboundTargets.length) {
+        logger.info(`企微任务快速阻断：chat=${key} targets=${unboundTargets.map((target) => target.id).join(",")}`);
         await client.replyStream(frame, streamId, formatUnboundTargetMessage(unboundTargets), true);
         return;
       }
+      logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation}`);
+      await client.replyStream(frame, streamId, "已收到，正在调用本机 Codex…", false);
+
+      const inboundFiles = await ingestMedia({ client, frame, config, logger });
       const codexPrompt = buildIdentityAwarePrompt({
         identityMap,
         senderId: frame.body?.from?.userid,

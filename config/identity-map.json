@@ -22,8 +22,8 @@
       "displayName": "sun-codexh",
       "aliases": ["sun-codexh", "Sun-codexh", "Sun codexh", "Codexh"],
       "type": "bot",
-      "target": { "kind": "agent_pool", "poolId": "sun-local-agent-pool", "status": "registered_pending_entry" },
-      "status": "recognized_unbound"
+      "target": { "kind": "current_bot", "transport": "local_codex_cli", "poolId": "sun-local-agent-pool" },
+      "status": "bound"
     },
     {
       "id": "dasheng",

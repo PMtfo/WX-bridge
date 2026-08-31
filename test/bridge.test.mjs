@@ -64,7 +64,7 @@ test("点名未绑定的大圣时直接阻断，不伪造跨机器人发送", as
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "dasheng-unbound-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "和大圣说你好" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
   assert.equal(replies.at(-1).finish, true);
 });
 
@@ -82,7 +82,7 @@ test("群聊中要求 Sun-codex 转告大圣时直接阻断，不把普通文本
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "group-dasheng-unbound-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codex 你@大圣和它说你好" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
   assert.equal(replies.at(-1).finish, true);
 });
 
@@ -100,7 +100,32 @@ test("群里直接要求呼叫或 @大圣时快速阻断，不启动 Codex", asy
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "group-dasheng-fast-block-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "你在群里@大圣" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
+  assert.equal(replies.at(-1).finish, true);
+});
+
+test("群聊入站的 @Sun-codexh 不会被误判为未绑定机器人", async () => {
+  const handlers = new Map();
+  const replies = [];
+  let runCalled = false;
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+  };
+  const runner = { async run() { runCalled = true; return { text: "不应执行" }; } };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  const identityMap = {
+    identities: [
+      { id: "sun-codexh", displayName: "sun-codexh", aliases: ["Sun-codexh"], type: "bot", status: "bound", target: { kind: "current_bot" } },
+      { id: "dasheng", displayName: "大圣", aliases: [], type: "bot", status: "recognized_unbound", target: { kind: "wecom_bot" } },
+    ],
+  };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "group-self-mention-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codexh 你在群里@大圣" } } });
+  assert.equal(runCalled, false);
+  assert.match(replies.at(-1).content, /无法联系“?大圣/);
+  assert.doesNotMatch(replies.at(-1).content, /无法联系.*Sun-codexh/);
   assert.equal(replies.at(-1).finish, true);
 });
 
