@@ -15,6 +15,8 @@
 
 默认编排者是 `Sun-codex`。用户显式提及 `Sun-workbd`、`workbuddy` 或 `WorkBuddy` 时，bridge 会在 Codex 上下文中标记目标为 `workbuddy-local`；当前该 MCP 是只读桥，bridge 不会伪造“已向 WorkBuddy 发出写任务”。
 
+企微 `replyStream` 只发送 Markdown 流式正文，不携带结构化 mention 字段。`mentioned_list` 是群机器人文本消息的成员提醒能力，不能把智能机器人名称变成可唤醒的机器人目标。因此 `@名称` 只是普通文本，不得作为真实 mention 的实现；同群或历史会话也不能建立机器人间调用。对于 `recognized_unbound` 身份，输入侧跨机器人联系请求和输出侧裸 `@别名` 都必须 fail-closed。跨机器人协作必须绑定目标机器人背后的独立 API/MCP/OpenClaw 入口，由 bridge 直接调用。
+
 ## 消息类型
 
 | 类型 | bridge 行为 |

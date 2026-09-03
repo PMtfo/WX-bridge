@@ -49,6 +49,8 @@ export function loadConfig({ requireWeCom = true } = {}) {
     inboundMediaMaxFiles: integer("WECOM_INBOUND_MEDIA_MAX_FILES", 10, 1, 50),
     inboundMediaMaxFileBytes: integer("WECOM_INBOUND_MEDIA_MAX_FILE_BYTES", 50 * 1024 * 1024, 1, 500 * 1024 * 1024),
     inboundMediaMaxTotalBytes: integer("WECOM_INBOUND_MEDIA_MAX_TOTAL_BYTES", 100 * 1024 * 1024, 1, 1_000 * 1024 * 1024),
+    replyReconnectAttempts: integer("WECOM_REPLY_RECONNECT_ATTEMPTS", 3, 1, 10),
+    replyReconnectTimeoutMs: integer("WECOM_REPLY_RECONNECT_TIMEOUT_MS", 45_000, 1_000, 5 * 60 * 1000),
     sessionTtlMs: integer("CODEX_SESSION_TTL_MS", 24 * 60 * 60 * 1000, 60_000, 30 * 24 * 60 * 60 * 1000),
     dryRun: /^(1|true|yes)$/i.test(process.env.BRIDGE_DRY_RUN || ""),
   };
