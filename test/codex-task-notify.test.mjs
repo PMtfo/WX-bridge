@@ -42,7 +42,8 @@ test("完成通知 dry-run 生成固定模板并识别无 Todo", async () => {
   const output = JSON.parse(result.stdout);
   assert.equal(output.dryRun, true);
   assert.match(output.content, /时间：2026-08-31 22:00/);
-  assert.match(output.content, /任务：完成桥接测试，后续 Todo：无/);
+  assert.match(output.content, /任务：完成桥接测试/);
+  assert.doesNotMatch(output.content, /任务：.*后续 Todo/u);
   assert.match(output.content, /任务状态：已完成/);
   assert.match(output.content, /后续 Todo：无/);
   await fs.rm(item.root, { recursive: true, force: true });
@@ -68,5 +69,41 @@ test("Stop Hook 直接提供 last_assistant_message 时仍能发送通知", asyn
   assert.equal(output.dryRun, true);
   assert.match(output.content, /任务：验证 Stop Hook/);
   assert.match(output.content, /任务状态：已完成/);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+test("任务名称提炼实际请求，不包含附件声明和临时路径", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-title-"));
+  const transcript = path.join(root, "rollout.jsonl");
+  const prompt = `Automation: 项目数据周报-结课补齐\n后续 Todo：仅回查 queryId=24441881\n\n# Files mentioned by the user:\n\n## codex-clipboard.png: /var/folders/example/codex-clipboard.png\n\n<app-context>附件元数据</app-context>\n\n## My request:\n还是不太对不是@，还是文本`;
+  const events = [
+    { payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: prompt }] } } },
+    { payload: { type: "task_complete", thread_id: "session-title", turn_id: "turn-title", last_agent_message: "已修复企微 @大圣 仍显示为普通文本的问题。", completed_at: "2026-08-31T11:27:00.000Z" } },
+  ];
+  await fs.writeFile(transcript, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  const result = await run({ session_id: "session-title", transcript_path: transcript }, { root });
+  assert.equal(result.code, 0);
+  const output = JSON.parse(result.stdout);
+  assert.match(output.content, /任务：修复企微 @大圣 显示为普通文本的问题/);
+  assert.doesNotMatch(output.content, /Files mentioned|codex-clipboard|\/var\/folders|My request/u);
+  assert.match(output.content, /后续 Todo：无/);
+  assert.doesNotMatch(output.content, /24441881/u);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+test("用户粘贴旧通知纠错时，任务名称只总结最后的修正请求", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-correction-"));
+  const transcript = path.join(root, "rollout.jsonl");
+  const prompt = `时间：2026-08-31 19:27\n任务：# Files mentioned by the user: ## codex-clipboard.png: /var/folders/example.png\n任务状态：失败/已阻塞\n后续 Todo：仅回查 queryId=24441881\n\n你这个任务名称不能这么乱写，需要总结`;
+  const events = [
+    { payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: prompt }] } } },
+    { payload: { type: "task_complete", thread_id: "session-correction", turn_id: "turn-correction", last_agent_message: "已优化任务名称生成规则。", completed_at: "2026-08-31T11:27:00.000Z" } },
+  ];
+  await fs.writeFile(transcript, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  const result = await run({ session_id: "session-correction", transcript_path: transcript }, { root });
+  assert.equal(result.code, 0);
+  const output = JSON.parse(result.stdout);
+  assert.match(output.content, /任务：优化企微任务通知名称总结/);
+  assert.doesNotMatch(output.content, /codex-clipboard|\/var\/folders|24441881/u);
   await fs.rm(root, { recursive: true, force: true });
 });

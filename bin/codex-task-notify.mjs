@@ -6,7 +6,7 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 
 const DEFAULT_RECEIPT_DIR = path.join(os.homedir(), ".codex", "wecom-task-notifications");
-const MAX_TASK_CHARS = 160;
+const MAX_TASK_CHARS = 60;
 const MAX_TODO_CHARS = 240;
 
 function text(value) {
@@ -16,6 +16,51 @@ function text(value) {
 function clip(value, max) {
   const normalized = text(value);
   return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
+}
+
+function lastMarkedSection(value) {
+  const source = String(value || "");
+  const markers = [
+    /\[用户任务\]\s*/giu,
+    /^#{1,6}\s*(?:My request|我的请求|用户请求)\s*[:：]?\s*/gimu,
+  ];
+  let latest;
+  for (const pattern of markers) {
+    for (const match of source.matchAll(pattern)) {
+      if (!latest || match.index > latest.index) latest = { index: match.index, end: match.index + match[0].length };
+    }
+  }
+  return latest ? source.slice(latest.end) : source;
+}
+
+function cleanTaskCandidate(value) {
+  const lines = lastMarkedSection(value)
+    .replace(/<app-context>[\s\S]*?<\/app-context>/giu, "\n")
+    .replace(/<environment_context>[\s\S]*?<\/environment_context>/giu, "\n")
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line
+      && !/^#{1,6}\s*(?:Files mentioned by the user|AGENTS\.md instructions|Automation memory)\b/iu.test(line)
+      && !/^#{1,6}\s+.*?:\s*(?:\/|[A-Za-z]:\\)/u.test(line)
+      && !/^(?:Automation(?: ID| memory)?|Last run|时间|任务|任务状态|后续 Todo)\s*[:：]/iu.test(line)
+      && !/^[-*]\s+\/?(?:var|tmp|Users)\//u.test(line)
+      && !/^<\/?[\w-]+(?:\s[^>]*)?>$/u.test(line));
+  return text(lines.join(" "))
+    .replace(/(?:，|,|。|；|;)?\s*(?:后续(?:的)?\s*Todo|Todo|下一步|后续工作|待办)\s*[:：\-].*$/iu, "")
+    .replace(/^(?:请|麻烦)(?:帮我|协助)?\s*/u, "")
+    .trim();
+}
+
+function summarizeTask(prompt, finalMessage) {
+  const candidate = cleanTaskCandidate(prompt) || "本机 Codex 任务";
+  const context = `${candidate}\n${finalMessage}`;
+  if (/任务名称/u.test(candidate) && /(?:乱写|总结|概括|提炼|优化)/u.test(candidate)) {
+    return "优化企微任务通知名称总结";
+  }
+  if (/@\s*大圣/u.test(context) && /(?:普通)?文本/u.test(context) && /(?:企微|企业微信|mention)/iu.test(context)) {
+    return "修复企微 @大圣 显示为普通文本的问题";
+  }
+  return clip(candidate, MAX_TASK_CHARS);
 }
 
 function timestamp(value) {
@@ -76,9 +121,7 @@ function findTaskPrompt(events, hookPayload) {
   const item = userMessages.at(-1)?.payload?.item || {};
   const content = Array.isArray(item.content) ? item.content : [];
   const value = content.map((part) => part?.text || part?.content || "").join(" ");
-  const candidate = text(value) || text(hookPayload.prompt) || "本机 Codex 任务";
-  const taskSection = candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1];
-  return text(taskSection || candidate);
+  return String(value || hookPayload.prompt || "本机 Codex 任务").trim();
 }
 
 function findLastMessage(events, completion) {
@@ -91,11 +134,17 @@ function findLastMessage(events, completion) {
 }
 
 function extractTodo(prompt, finalMessage) {
-  const source = `${prompt}\n${finalMessage}`;
-  const matches = [...source.matchAll(/(?:后续(?:的)?\s*todo|todo|下一步|后续工作|待办)\s*[:：\-]?\s*([^\n。；;]{2,240})/giu)]
-    .map((match) => clip(match[1], MAX_TODO_CHARS))
-    .filter((value) => value && !/^无(?:$|\s)/u.test(value));
-  return matches.at(-1) || "无";
+  const extract = (source) => [...String(source || "").matchAll(/(?:后续(?:的)?\s*todo|todo|下一步|后续工作|待办)\s*[:：\-]?\s*([^\n。；;]{2,240})/giu)]
+    .map((match) => clip(String(match[1] || "").replace(/^[:：\-]\s*/u, ""), MAX_TODO_CHARS))
+    .filter((value) => value && !/^无(?:$|\s)/u.test(value))
+    .at(-1);
+  let promptSource = lastMarkedSection(prompt);
+  if (/^时间\s*[:：]/mu.test(promptSource) && /^任务状态\s*[:：]/mu.test(promptSource)) {
+    promptSource = promptSource.split(/\r?\n/u)
+      .filter((line) => !/^(?:时间|任务|任务状态|后续 Todo)\s*[:：]/iu.test(line.trim()))
+      .join("\n");
+  }
+  return extract(finalMessage) || extract(promptSource) || "无";
 }
 
 function deriveStatus(completion, hookPayload, finalMessage) {
@@ -109,8 +158,9 @@ function deriveStatus(completion, hookPayload, finalMessage) {
 
 function buildNotification({ hookPayload, events, completion }) {
   const finalMessage = findLastMessage(events, completion);
-  const task = clip(findTaskPrompt(events, hookPayload), MAX_TASK_CHARS);
-  const todo = extractTodo(findTaskPrompt(events, hookPayload), finalMessage);
+  const prompt = findTaskPrompt(events, hookPayload);
+  const task = summarizeTask(prompt, finalMessage);
+  const todo = extractTodo(prompt, finalMessage);
   return [
     `时间：${timestamp(completion?.payload?.completed_at || completion?.completed_at)}`,
     `任务：${task}`,
