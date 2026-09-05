@@ -178,7 +178,7 @@ tail -f /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.err.log
 
 ## 11. 本机 Codex 完成通知
 
-本机全局 `/Users/sunjingjun/.codex/hooks.json` 已登记 `Stop` Hook：任务结束时读取 Codex 的 Stop 输入和 rollout，生成以下模板并写入本机 bridge 通知队列，再由已认证的企业微信 WebSocket bridge 发给“孙京君”：
+本机全局 `/Users/sunjingjun/.codex/hooks.json` 已登记 `Stop` Hook：任务结束时读取 Codex 的 Stop 输入和 rollout，生成以下模板并写入本机 bridge 通知队列，再由已认证的 bridge 调用本机 `wecom-cli message aibot send` 发到配置的企业微信群：
 
 ```text
 时间：YYYY-MM-DD HH:mm
@@ -187,8 +187,7 @@ tail -f /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.err.log
 后续 Todo：<无或简述>
 ```
 
-通知脚本是 `bin/codex-task-notify.mjs`。任务名称会先提取 `[用户任务]`、`My request` 等实际请求段，剔除附件声明、临时路径、Automation 元数据和 Todo，再压缩成不超过 60 字的短标题，禁止把原始长提示直接当任务名。脚本使用 `sessions list` 动态解析当前授权真人会话，不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败只记录 stderr，不会改变 Codex 任务结果；同一个 `session_id + turn_id` 只发送一次。
-通知脚本是 `bin/codex-task-notify.mjs`。任务名称会先提取 `[用户任务]`、`My request` 等实际请求段，剔除附件声明、临时路径、Automation 元数据和 Todo，再压缩成不超过 60 字的短标题，禁止把原始长提示直接当任务名。脚本把通知写入本机 bridge 队列，由已认证的企业微信 WebSocket bridge 发送；不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败会保留队列并重试；同一个 `session_id + turn_id` 只入队一次。
+通知脚本是 `bin/codex-task-notify.mjs`。任务名称会先提取 `[用户任务]`、`My request` 等实际请求段，剔除附件声明、临时路径、Automation 元数据和 Todo，再压缩成不超过 60 字的短标题，禁止把原始长提示直接当任务名。脚本把通知写入本机 bridge 队列，由 bridge 通过 `WECOM_CLI_PATH` 指定的本机 CLI 发送；不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败会保留队列并重试；同一个 `session_id + turn_id` 只入队一次。发送器带单飞锁，避免定时轮询重入导致重复发送。
 
 Hook 配置位于 `~/.codex/hooks.json`；新增或修改 Hook 后，需要在 Codex `/hooks` 中审核/信任，并重启 Codex Desktop/CLI 进程使配置重新加载。`codex exec --ephemeral` 不保留 rollout，不能作为全局完成通知的验证入口；验证应使用正常的非 ephemeral 任务或直接向脚本注入 Stop Hook fixture。
 

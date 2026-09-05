@@ -1,4 +1,6 @@
 import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import AiBot from "@wecom/aibot-node-sdk";
 import { loadConfig } from "./config.mjs";
 import { CodexRunner } from "./codex-runner.mjs";
@@ -9,6 +11,7 @@ import { loadAgentPool } from "./agent-pool.mjs";
 import { flushCodexNotifications } from "./notification-queue.mjs";
 
 const logger = console;
+const execFileAsync = promisify(execFile);
 
 async function main() {
   const config = loadConfig();
@@ -43,18 +46,34 @@ async function main() {
   }
   registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger });
   client.connect();
-  const flushNotifications = () => flushCodexNotifications({
+  let notificationFlushPromise;
+  const flushNotifications = () => {
+    if (notificationFlushPromise) return notificationFlushPromise;
+    notificationFlushPromise = flushCodexNotifications({
     bridgeRoot: config.bridgeRoot,
     send: async (notification) => {
-      const chatId = notification.chatId || config.wecomNotifyChatId || "sunjingjun";
+      const chatId = config.wecomNotifyChatId || notification.chatId;
       if (!chatId) throw new Error("未配置企业微信通知目标");
-      await client.sendMessage(chatId, {
-        msgtype: "markdown",
+      const request = JSON.stringify({
+        chat_id: chatId,
+        msg_type: "markdown",
         markdown: { content: notification.content },
       });
+      try {
+        await execFileAsync(config.wecomCliPath, ["message", "aibot", "send", "--json", request], {
+          cwd: config.bridgeRoot,
+          env: { ...process.env, HOME: process.env.HOME || "/Users/sunjingjun" },
+          maxBuffer: 128 * 1024,
+        });
+      } catch (error) {
+        throw new Error(`wecom-cli 通知发送失败（退出码 ${error?.code ?? "unknown"}）`);
+      }
     },
     logger,
-  }).catch((error) => logger.error("Codex 通知队列处理失败", error));
+    }).catch((error) => logger.error("Codex 通知队列处理失败", error))
+      .finally(() => { notificationFlushPromise = undefined; });
+    return notificationFlushPromise;
+  };
   const notificationTimer = setInterval(flushNotifications, 1_000);
   flushNotifications();
   const stop = () => { clearInterval(notificationTimer); client.disconnect(); process.exit(0); };

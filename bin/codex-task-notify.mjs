@@ -207,7 +207,7 @@ async function processPayload(payload, { send = true } = {}) {
     bridgeRoot: BRIDGE_ROOT,
     payload: {
       source: "codex-stop-hook",
-      chatId: process.env.WECOM_NOTIFY_CHAT_ID || "sunjingjun",
+      ...(process.env.WECOM_NOTIFY_CHAT_ID ? { chatId: process.env.WECOM_NOTIFY_CHAT_ID } : {}),
       dedupKey: key,
       sessionId,
       turnId,
