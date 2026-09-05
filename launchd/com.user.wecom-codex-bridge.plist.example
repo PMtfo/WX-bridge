@@ -6,20 +6,27 @@
   <string>com.user.wecom-codex-bridge</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/local/bin/node</string>
-    <string>/Users/sunjingjun/Documents/wecom-codex-bridge/bin/run.mjs</string>
+    <string>/Users/sunjingjun/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin/node</string>
+    <string>/Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/bin/run.mjs</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>/Users/sunjingjun/Documents/wecom-codex-bridge</string>
+  <string>/Users/sunjingjun/Desktop/Codex/wecom-codex-bridge</string>
   <key>RunAtLoad</key>
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HOME</key>
+    <string>/Users/sunjingjun</string>
+    <key>PATH</key>
+    <string>/Users/sunjingjun/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>StandardOutPath</key>
-  <string>/Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.out.log</string>
+  <string>/Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.out.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log</string>
+  <string>/Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.err.log</string>
 </dict>
 </plist>

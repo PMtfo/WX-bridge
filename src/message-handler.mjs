@@ -35,7 +35,26 @@ function isCrossAgentContactRequest(text) {
 
 function formatUnboundTargetMessage(identities) {
   const names = identities.map((identity) => `“${identity.displayName}”`).join("、");
-  return `暂时无法联系${names}：已确认这是企业微信群，但当前本机 SDK/API 没有可用的跨机器人 @ 或发送入口。\n\n我不会把普通文本冒充成真实 @，也不会把当前 Sun-codexh 会话当作大圣。请提供大圣可调用的独立 API、MCP 或其他明确入口后再试。`;
+  return `暂时无法联系${names}：当前只识别到机器人名称，还没有绑定可调用的真实入口。\n\n企微智能机器人的流式回复不支持用结构化 mention 唤醒另一个机器人；正文里的“@名称”只会显示为普通文本，同群或历史会话也不会改变这一点。\n\n唯一可用的接入方式是绑定大圣背后的独立 OpenClaw/API/MCP 入口，由 Sun-codex 直接调用后再把结果回传到当前会话。\n\n我不会仅凭名称伪造收件人，也不会把普通文本 @ 冒充成真实通知。`;
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function resolveFakeUnboundMentions(text, identityMap) {
+  const source = String(text || "");
+  return (identityMap?.identities || []).filter((identity) => {
+    if (identity.status !== "recognized_unbound") return false;
+    const aliases = [identity.displayName, ...(identity.aliases || [])].filter(Boolean);
+    return aliases.some((alias) => new RegExp(`@\\s*${escapeRegExp(alias)}(?=$|[\\s，。！？、,.!?:：；;])`, "iu").test(source));
+  });
+}
+
+function sanitizeFakeUnboundMentions(text, identityMap) {
+  const identities = resolveFakeUnboundMentions(text, identityMap);
+  if (!identities.length) return String(text || "");
+  return `已拦截一条无效的文本 @。\n\n${formatUnboundTargetMessage(identities)}`;
 }
 
 function extractText(frame) {
@@ -110,6 +129,36 @@ async function ingestMedia({ client, frame, config, logger }) {
   return files;
 }
 
+function isDisconnectedError(error) {
+  return /WebSocket not connected|connection (?:is )?closed|socket (?:is )?not open/iu.test(String(error?.message || error || ""));
+}
+
+async function waitForReconnect(client, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (client.isConnected === true) return;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`企微 WebSocket 在 ${timeoutMs}ms 内未恢复连接`);
+}
+
+async function replyStreamWithReconnect({ client, frame, streamId, content, finish, config, logger }) {
+  const attempts = config.replyReconnectAttempts || 3;
+  const timeoutMs = config.replyReconnectTimeoutMs || 45_000;
+  let lastError;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await client.replyStream(frame, streamId, content, finish);
+    } catch (error) {
+      lastError = error;
+      if (!isDisconnectedError(error) || attempt === attempts) throw error;
+      logger.warn?.(`企微回复遇到断线，等待 SDK 重连后重试：attempt=${attempt}/${attempts}`);
+      await waitForReconnect(client, timeoutMs);
+    }
+  }
+  throw lastError;
+}
+
 export function registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger = console }) {
   const handledMessageIds = new Set();
   const handleMessage = async (frame) => {
@@ -130,16 +179,19 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
     const freshConversation = isGreeting(content);
     const previousSessionId = freshConversation ? undefined : previous?.codexSessionId;
     const streamId = generateReqId("codex");
+    const replyStream = (replyContent, finish) => replyStreamWithReconnect({
+      client, frame, streamId, content: replyContent, finish, config, logger,
+    });
     try {
       // 跨机器人联系请求不能交给 Codex 猜测或伪造收件人；尤其是群聊入站文本
       // 自带的 @Sun-codexh 不应被视为另一个未绑定机器人。
       if (unboundTargets.length) {
         logger.info(`企微任务快速阻断：chat=${key} targets=${unboundTargets.map((target) => target.id).join(",")}`);
-        await client.replyStream(frame, streamId, formatUnboundTargetMessage(unboundTargets), true);
+        await replyStream(formatUnboundTargetMessage(unboundTargets), true);
         return;
       }
       logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation}`);
-      await client.replyStream(frame, streamId, "已收到，正在调用本机 Codex…", false);
+      await replyStream("已收到，正在调用本机 Codex…", false);
 
       const inboundFiles = await ingestMedia({ client, frame, config, logger });
       const codexPrompt = buildIdentityAwarePrompt({
@@ -164,7 +216,7 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
         });
         if (requestedFiles.length) {
           await deliverArtifacts({ client, frame, files: requestedFiles, logger });
-          await client.replyStream(frame, streamId, `已发送 ${requestedFiles.length} 个文件。`, true);
+          await replyStream(`已发送 ${requestedFiles.length} 个文件。`, true);
           return;
         }
       }
@@ -172,7 +224,7 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
       const result = await runner.run(routedPrompt, previousSessionId);
       if (result.sessionId) await sessions.set(key, { codexSessionId: result.sessionId });
       logger.info(`Codex 任务完成：chat=${key} session=${result.sessionId || "none"}`);
-      let finalText = result.text;
+      let finalText = sanitizeFakeUnboundMentions(result.text, identityMap);
       // 只有用户明确要求发送文件时，才解析 Codex 回复中的路径并上传。
       // 普通回复里的 agentmd / Skill / 日志等读取依据路径不得被误判为产出物。
       if (isArtifactRequest(content)) {
@@ -195,10 +247,10 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
           finalText = `${finalText}\n\n文件产出物发送失败：${clip(artifactError.message, 1_000)}`;
         }
       }
-      await client.replyStream(frame, streamId, clip(finalText, config.maxReplyChars), true);
+      await replyStream(clip(finalText, config.maxReplyChars), true);
     } catch (error) {
       logger.error("任务失败", error);
-      await client.replyStream(frame, streamId, `执行失败：${clip(error.message, 2_000)}`, true).catch((replyError) => logger.error("企微回复失败", replyError));
+      await replyStream(`执行失败：${clip(error.message, 2_000)}`, true).catch((replyError) => logger.error("企微回复失败", replyError));
     }
   };
 

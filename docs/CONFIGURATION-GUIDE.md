@@ -22,7 +22,7 @@
 ## 2. 安装项目
 
 ```bash
-cd /Users/sunjingjun/Documents/wecom-codex-bridge
+cd /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge
 npm install
 cp .env.example .env
 chmod 600 .env
@@ -49,6 +49,8 @@ CODEX_APPROVAL=never
 CODEX_SKIP_GIT_REPO_CHECK=true
 CODEX_MAX_CONCURRENT=1
 CODEX_TASK_TIMEOUT_MS=900000
+WECOM_REPLY_RECONNECT_ATTEMPTS=3
+WECOM_REPLY_RECONNECT_TIMEOUT_MS=45000
 ```
 
 `CODEX_HOME` 决定复用哪套本机 Codex 配置，包含本机可见的规则、Skills、MCP 和记忆路径。bridge 不会把所有 Skill 内容强行注入每次请求；当 Skill 上下文过大时，Codex 可能裁剪描述，重要任务应在消息中明确要求使用 Skill 或给出路径。
@@ -56,7 +58,7 @@ CODEX_TASK_TIMEOUT_MS=900000
 ## 3. 单次启动检查
 
 ```bash
-cd /Users/sunjingjun/Documents/wecom-codex-bridge
+cd /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge
 npm run health
 npm test
 node --check src/*.mjs bin/*.mjs
@@ -75,7 +77,7 @@ npm run start:env
 ## 4. 配置为长期运行的 launchd 服务
 
 ```bash
-mkdir -p /Users/sunjingjun/Documents/wecom-codex-bridge/logs
+mkdir -p /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs
 cp launchd/com.user.wecom-codex-bridge.plist.example \
   ~/Library/LaunchAgents/com.user.wecom-codex-bridge.plist
 launchctl bootstrap gui/$(id -u) \
@@ -97,8 +99,8 @@ launchctl kickstart -k gui/$(id -u)/com.user.wecom-codex-bridge
 查看日志：
 
 ```bash
-tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.out.log
-tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log
+tail -f /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.out.log
+tail -f /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge/logs/bridge.err.log
 ```
 
 ## 5. 消息能力
@@ -140,17 +142,15 @@ tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log
 
 ## 8. 大圣等外部机器人
 
-企微显示名称不能直接变成可发送目标。`message aibot send` 只能向真实成员会话或群会话发送；当前 bridge 不会伪造机器人 userid/chatid。
+企微显示名称不能直接变成可发送目标。智能机器人的 `replyStream` 没有结构化机器人 mention 字段；正文 `@大圣` 只是普通文本。`mentioned_list` 面向企业成员提醒，不能用来唤醒另一个智能机器人。当前 bridge 不会伪造机器人 userid/chatid。
 
-要让 Sun-codex 联系“大圣”，必须补充至少一个真实入口：
-
-1. 大圣对应的独立 API 或 MCP；
-2. Sun-codex 和大圣共同所在的企微群；
-3. 已经与大圣产生过消息往来的可发送会话。
-
-只有名称、截图或别名不足以建立跨机器人调用。
+要让 Sun-codex 联系“大圣”，必须绑定大圣背后的独立 API、MCP 或 OpenClaw 入口，由 bridge 直接调用。同群或历史会话只提供可见上下文，不能建立机器人间调用。只有名称、截图或别名不足以完成绑定。
 
 ## 9. 常见故障
+
+### 简单问题能回复，长任务完成后不回复
+
+主动通知 CLI 与常驻 bridge 使用同一智能机器人时，CLI 建立的新连接会让企业微信关闭旧 WebSocket。bridge 保持原 SDK 自动重连，并在回复遇到 `WebSocket not connected` 时等待重连后使用同一个 `streamId` 重试，默认最多 3 次、每次最多等待 45 秒。不要同时启动第二个常驻 bridge 实例。
 
 ### 企微连接反复断开
 
@@ -187,7 +187,8 @@ tail -f /Users/sunjingjun/Documents/wecom-codex-bridge/logs/bridge.err.log
 后续 Todo：<无或简述>
 ```
 
-通知脚本是 `bin/codex-task-notify.mjs`。它使用本机 bridge 已配置的通知目标，不写入 Secret、Webhook、Cookie 或企微内部 ID；Stop Hook 写队列失败只记录 stderr，不会改变 Codex 任务结果；bridge 发送失败会保留队列并重试；同一个 `session_id + turn_id` 只入队一次。
+通知脚本是 `bin/codex-task-notify.mjs`。任务名称会先提取 `[用户任务]`、`My request` 等实际请求段，剔除附件声明、临时路径、Automation 元数据和 Todo，再压缩成不超过 60 字的短标题，禁止把原始长提示直接当任务名。脚本使用 `sessions list` 动态解析当前授权真人会话，不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败只记录 stderr，不会改变 Codex 任务结果；同一个 `session_id + turn_id` 只发送一次。
+通知脚本是 `bin/codex-task-notify.mjs`。任务名称会先提取 `[用户任务]`、`My request` 等实际请求段，剔除附件声明、临时路径、Automation 元数据和 Todo，再压缩成不超过 60 字的短标题，禁止把原始长提示直接当任务名。脚本把通知写入本机 bridge 队列，由已认证的企业微信 WebSocket bridge 发送；不写入 Secret、Webhook、Cookie 或企微内部 ID；发送失败会保留队列并重试；同一个 `session_id + turn_id` 只入队一次。
 
 Hook 配置位于 `~/.codex/hooks.json`；新增或修改 Hook 后，需要在 Codex `/hooks` 中审核/信任，并重启 Codex Desktop/CLI 进程使配置重新加载。`codex exec --ephemeral` 不保留 rollout，不能作为全局完成通知的验证入口；验证应使用正常的非 ephemeral 任务或直接向脚本注入 Stop Hook fixture。
 

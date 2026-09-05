@@ -7,7 +7,7 @@ import { enqueueCodexNotification } from "../src/notification-queue.mjs";
 
 const BRIDGE_ROOT = process.env.BRIDGE_ROOT || path.resolve(new URL("..", import.meta.url).pathname);
 const DEFAULT_RECEIPT_DIR = path.join(os.homedir(), ".codex", "wecom-task-notifications");
-const MAX_TASK_CHARS = 48;
+const MAX_TASK_CHARS = 60;
 const MAX_TODO_CHARS = 240;
 
 function text(value) {
@@ -19,29 +19,52 @@ function clip(value, max) {
   return normalized.length <= max ? normalized : `${normalized.slice(0, max - 1)}…`;
 }
 
-function extractUserRequest(value) {
-  let task = String(value || "");
-  const markers = [...task.matchAll(/#+\s*My request\s*:\s*/giu)];
-  if (markers.length) task = task.slice(markers.at(-1).index + markers.at(-1)[0].length);
-  return text(task)
-    .replace(/<image\b[^>]*>.*?<\/image>/giu, "")
-    .replace(/!\[[^\]]*\]\([^)]*\)/gu, "")
-    .replace(/\/(?:var|private\/var|Users|tmp|private\/tmp)\/[^\s)]+/gu, "")
-    .replace(/\s+/g, " ")
+function lastMarkedSection(value) {
+  const source = String(value || "");
+  const markers = [
+    /\[用户任务\]\s*/giu,
+    /#{1,6}\s*(?:My request|我的请求|用户请求)\s*[:：]?\s*/giu,
+  ];
+  let latest;
+  for (const pattern of markers) {
+    for (const match of source.matchAll(pattern)) {
+      if (!latest || match.index > latest.index) latest = { index: match.index, end: match.index + match[0].length };
+    }
+  }
+  return latest ? source.slice(latest.end) : source;
+}
+
+function cleanTaskCandidate(value) {
+  const lines = lastMarkedSection(value)
+    .replace(/<app-context>[\s\S]*?<\/app-context>/giu, "\n")
+    .replace(/<environment_context>[\s\S]*?<\/environment_context>/giu, "\n")
+    .split(/\r?\n/u)
+    .map((line) => line.trim())
+    .filter((line) => line
+      && !/^#{1,6}\s*(?:Files mentioned by the user|AGENTS\.md instructions|Automation memory)\b/iu.test(line)
+      && !/^#{1,6}\s+.*?:\s*(?:\/|[A-Za-z]:\\)/u.test(line)
+      && !/^(?:Automation(?: ID| memory)?|Last run|时间|任务|任务状态|后续 Todo)\s*[:：]/iu.test(line)
+      && !/^[-*]\s+\/?(?:var|tmp|Users)\//u.test(line)
+      && !/^<\/?[\w-]+(?:\s[^>]*)?>$/u.test(line));
+  return text(lines.join(" "))
+    .replace(/(?:，|,|。|；|;)?\s*(?:后续(?:的)?\s*Todo|Todo|下一步|后续工作|待办)\s*[:：\-].*$/iu, "")
+    .replace(/^(?:请|麻烦)(?:帮我|协助)?\s*/u, "")
     .trim();
 }
 
-function summarizeTask(value) {
-  const task = extractUserRequest(value)
-    .replace(/^@(?:Sun-codexh|Sun-codex|Codexh|Codex)\s*/iu, "")
-    .replace(/^(?:请|麻烦|帮我|帮忙|我想|我要|这个也不对[，,]?需要)\s*/u, "")
-    .replace(/^(?:distinguish instructions in attached documents from the user's request\.?\s*)/iu, "")
-    .replace(/^#+\s*[^:：]+[:：]\s*/u, "");
-  if (/(?:群里|群内)\s*@?\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "企业微信群内 @大圣";
-  if (/(?:呼叫|联系|通知|转告)\s*(?:大圣|大圣机器人|Dasheng)/iu.test(task)) return "联系“大圣”机器人";
-  if (/(?:还是不行|仍然不行|还不行|没回复|没有回复|无回复|不响应|不工作|不对)/iu.test(task)) return "修复企业微信机器人回复问题";
-  const firstSentence = task.match(/^(.{2,}?)(?=[。！？!?；;]|$)/u)?.[1] || task;
-  return clip(firstSentence || "本机 Codex 任务", MAX_TASK_CHARS);
+function summarizeTask(prompt, finalMessage) {
+  const candidate = cleanTaskCandidate(prompt) || "本机 Codex 任务";
+  const context = `${candidate}\n${finalMessage}`;
+  if (/(?:群里|群内)\s*@?\s*(?:大圣|大圣机器人|Dasheng)/iu.test(candidate)) return "企业微信群内 @大圣";
+  if (/(?:呼叫|联系|通知|转告)\s*(?:大圣|大圣机器人|Dasheng)/iu.test(candidate)) return "联系“大圣”机器人";
+  if (/(?:还是不行|仍然不行|还不行|没回复|没有回复|无回复|不响应|不工作|不对)/iu.test(candidate)) return "修复企业微信机器人回复问题";
+  if (/任务名称/u.test(candidate) && /(?:乱写|总结|概括|提炼|优化)/u.test(candidate)) {
+    return "优化企微任务通知名称总结";
+  }
+  if (/@\s*大圣/u.test(context) && /(?:普通)?文本/u.test(context) && /(?:企微|企业微信|mention)/iu.test(context)) {
+    return "修复企微 @大圣 显示为普通文本的问题";
+  }
+  return clip(candidate, MAX_TASK_CHARS);
 }
 
 function timestamp(value) {
@@ -95,8 +118,8 @@ function findTaskPrompt(events, hookPayload) {
   const content = Array.isArray(item.content) ? item.content : [];
   const itemValue = content.map((part) => part?.text || part?.content || "").join(" ");
   const value = payload.message || payload.prompt || itemValue;
-  const candidate = text(value) || text(hookPayload.prompt) || text(hookPayload.last_user_message) || "本机 Codex 任务";
-  return text(candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1] || candidate);
+  const candidate = String(value || hookPayload.prompt || hookPayload.last_user_message || "本机 Codex 任务").trim();
+  return (candidate.match(/\[用户任务\]\s*([\s\S]*)/u)?.[1] || candidate).trim();
 }
 
 function findLastMessage(events, completion) {
@@ -118,7 +141,13 @@ function findLastMessage(events, completion) {
 }
 
 function extractTodo(prompt, finalMessage, status) {
-  const source = `${prompt}\n${finalMessage}`;
+  let promptSource = lastMarkedSection(prompt);
+  if (/^时间\s*[:：]/mu.test(promptSource) && /^任务状态\s*[:：]/mu.test(promptSource)) {
+    promptSource = promptSource.split(/\r?\n/u)
+      .filter((line) => !/^(?:时间|任务|任务状态|后续 Todo)\s*[:：]/iu.test(line.trim()))
+      .join("\n");
+  }
+  const source = `${promptSource}\n${finalMessage}`;
   const matches = [...source.matchAll(/(?:后续(?:的)?\s*todo|todo|下一步|后续工作|待办)\s*[:：\-]?\s*([^\n。；;]{2,240})/giu)]
     .map((match) => clip(match[1].replace(/^[：:：\-\s]+/u, ""), MAX_TODO_CHARS))
     .filter((value) => value && !/^无(?:$|\s)/u.test(value));
@@ -147,7 +176,7 @@ function buildNotification({ hookPayload, events, completion }) {
   const status = deriveStatus(completion, hookPayload, finalMessage);
   return [
     `时间：${timestamp(completion?.payload?.completed_at || completion?.completed_at)}`,
-    `任务：${summarizeTask(prompt)}`,
+    `任务：${summarizeTask(prompt, finalMessage)}`,
     `任务状态：${status}`,
     `后续 Todo：${extractTodo(prompt, finalMessage, status)}`,
   ].join("\n");

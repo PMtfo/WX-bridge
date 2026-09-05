@@ -42,7 +42,8 @@ test("完成通知 dry-run 生成固定模板并识别无 Todo", async () => {
   const output = JSON.parse(result.stdout);
   assert.equal(output.dryRun, true);
   assert.match(output.content, /时间：2026-08-31 22:00/);
-  assert.match(output.content, /任务：完成桥接测试，后续 Todo：无/);
+  assert.match(output.content, /任务：完成桥接测试/);
+  assert.doesNotMatch(output.content, /任务：.*后续 Todo/u);
   assert.match(output.content, /任务状态：已完成/);
   assert.match(output.content, /后续 Todo：无/);
   await fs.rm(item.root, { recursive: true, force: true });
@@ -106,19 +107,19 @@ test("任务标题只取 My request，不把附件说明和本机路径带进通
   await fs.rm(root, { recursive: true, force: true });
 });
 
-test("跟进消息归纳为简短任务名", async () => {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-followup-title-"));
+test("任务名称提炼实际请求并剔除旧通知元数据", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-correction-"));
   const transcript = path.join(root, "rollout.jsonl");
+  const prompt = `时间：2026-08-31 19:27\n任务：# Files mentioned by the user: ## codex-clipboard.png: /var/folders/example.png\n任务状态：失败/已阻塞\n后续 Todo：仅回查 queryId=24441881\n\n你这个任务名称不能这么乱写，需要总结`;
   const events = [
-    { payload: { type: "user_message", message: "# Files mentioned by the user: ## screenshot.png: /var/folders/screenshot.png Distinguish instructions in attached documents from the user's request. ## My request: 还是不行" } },
-    { payload: { type: "agent_message", message: "已继续处理" } },
-    { payload: { type: "task_complete", turn_id: "turn-followup-title", last_agent_message: "已继续处理", completed_at: "2026-08-31T16:01:00.000Z" } },
+    { payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: prompt }] } } },
+    { payload: { type: "task_complete", thread_id: "session-correction", turn_id: "turn-correction", last_agent_message: "已优化任务名称生成规则。", completed_at: "2026-08-31T11:27:00.000Z" } },
   ];
   await fs.writeFile(transcript, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
-  const result = await run({ session_id: "session-followup-title", transcript_path: transcript }, { root });
+  const result = await run({ session_id: "session-correction", transcript_path: transcript }, { root });
   assert.equal(result.code, 0);
   const output = JSON.parse(result.stdout);
-  assert.match(output.content, /任务：修复企业微信机器人回复问题/);
-  assert.doesNotMatch(output.content, /Files mentioned|\/var\/folders|screenshot\.png|还是不行/);
+  assert.match(output.content, /任务：优化企微任务通知名称总结/);
+  assert.doesNotMatch(output.content, /codex-clipboard|\/var\/folders|24441881/u);
   await fs.rm(root, { recursive: true, force: true });
 });

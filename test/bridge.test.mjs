@@ -64,7 +64,10 @@ test("点名未绑定的大圣时直接阻断，不伪造跨机器人发送", as
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "dasheng-unbound-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "和大圣说你好" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.match(replies.at(-1).content, /流式回复不支持用结构化 mention 唤醒另一个机器人/);
+  assert.match(replies.at(-1).content, /OpenClaw\/API\/MCP/);
+  assert.doesNotMatch(replies.at(-1).content, /userid/);
   assert.equal(replies.at(-1).finish, true);
 });
 
@@ -82,7 +85,30 @@ test("群聊中要求 Sun-codex 转告大圣时直接阻断，不把普通文本
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "group-dasheng-unbound-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codex 你@大圣和它说你好" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
+  assert.match(replies.at(-1).content, /正文里的“@名称”只会显示为普通文本/);
+  assert.equal(replies.at(-1).finish, true);
+});
+
+test("Codex 回复中的裸 @大圣 会被输出层拦截，不能冒充企微真实 mention", async () => {
+  const handlers = new Map();
+  const replies = [];
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+  };
+  const runner = {
+    async run() {
+      return { text: "我来啦！@大圣，你好，我是 Sun-codex。", sessionId: "session-fake-mention" };
+    },
+  };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = { projectRoot: "/tmp", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "fake-output-mention-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codex 你来" } } });
+  assert.doesNotMatch(replies.at(-1).content, /@大圣/);
+  assert.match(replies.at(-1).content, /已拦截一条无效的文本 @/);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
   assert.equal(replies.at(-1).finish, true);
 });
 
@@ -100,7 +126,7 @@ test("群里直接要求呼叫或 @大圣时快速阻断，不启动 Codex", asy
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "group-dasheng-fast-block-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "你在群里@大圣" } } });
   assert.equal(runCalled, false);
-  assert.match(replies.at(-1).content, /没有可用的跨机器人 @ 或发送入口/);
+  assert.match(replies.at(-1).content, /没有绑定可调用的真实入口/);
   assert.equal(replies.at(-1).finish, true);
 });
 
@@ -122,7 +148,7 @@ test("群聊入站的 @Sun-codexh 不会被误判为未绑定机器人", async (
     ],
   };
   registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
-  await handlers.get("message.text")({ body: { msgid: "group-self-mention-1", chattype: "group", chatid: "group-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "@Sun-codexh 你在群里@大圣" } } });
+  await handlers.get("message.text")({ body: { msgid: "group-self-mention-1", chattype: "group", chatid: "group-1", from: { userid: "user-1" }, text: { content: "@Sun-codexh 你在群里@大圣" } } });
   assert.equal(runCalled, false);
   assert.match(replies.at(-1).content, /无法联系“?大圣/);
   assert.doesNotMatch(replies.at(-1).content, /无法联系.*Sun-codexh/);
@@ -139,6 +165,38 @@ test("新的问候语不复用上一轮 Codex session", async () => {
   registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
   await handlers.get("message.text")({ body: { msgid: "greeting-fresh-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "你好" } } });
   assert.equal(previousSession, undefined);
+});
+
+test("Codex 执行期间企微连接被抢占时，重连后仍发送最终回复", async () => {
+  const handlers = new Map();
+  const replies = [];
+  let finalAttempts = 0;
+  let connected = true;
+  const client = {
+    get isConnected() { return connected; },
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream(_frame, _streamId, content, finish) {
+      if (finish && finalAttempts++ === 0) {
+        connected = false;
+        setTimeout(() => { connected = true; }, 5);
+        throw new Error("WebSocket not connected, unable to send data");
+      }
+      replies.push({ content, finish });
+    },
+  };
+  const runner = { async run() { return { text: "当前 Codex 状态正常", sessionId: "session-reconnected" }; } };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = {
+    projectRoot: "/tmp", maxReplyChars: 2_000,
+    artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100,
+    inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100,
+    replyReconnectAttempts: 2, replyReconnectTimeoutMs: 1_000,
+  };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, warn() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "reconnect-final-1", msgtype: "text", from: { userid: "user-1" }, text: { content: "汇报当前 Codex 状态" } } });
+  assert.equal(finalAttempts, 2);
+  assert.equal(replies.at(-1).content, "当前 Codex 状态正常");
+  assert.equal(replies.at(-1).finish, true);
 });
 
 test("Agent 池把 Sun-workbd 和 workbuddy 路由到 workbuddy-local MCP", () => {

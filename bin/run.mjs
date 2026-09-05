@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -21,14 +20,15 @@ function loadEnv(file) {
 
 if (!loadEnv(envFile)) {
   console.error(`未找到 ${envFile}`);
-  console.error("请先复制 .env.example 为 .env，并在本机填写重置后的 WECOM_BOT_ID/WECOM_BOT_SECRET。");
+  console.error("请先复制 .env.example 为 .env，并在本机填写 WECOM_BOT_ID/WECOM_BOT_SECRET。");
   process.exit(2);
 }
 const missing = ["WECOM_BOT_ID", "WECOM_BOT_SECRET"].filter((name) => !process.env[name]?.trim());
 if (missing.length) {
   console.error(`.env 缺少必填变量：${missing.join(", ")}`);
-  console.error("不要使用已经在对话中暴露的旧 Secret；请先在企业微信后台重置后再填写。");
+  console.error("启动器只读取本机 .env，不会重置或回显 Secret。");
   process.exit(2);
 }
-const child = spawn(process.execPath, [path.join(root, "bin", "bridge.mjs")], { cwd: root, env: process.env, stdio: "inherit" });
-child.on("exit", (code, signal) => process.exit(code ?? (signal ? 1 : 0)));
+// 在当前进程内加载 bridge，避免 launchd 只监管外层 wrapper、无法正确处理
+// WebSocket 重连和 SIGTERM，进而把正常退出误记为 EX_CONFIG。
+await import("../src/index.mjs");

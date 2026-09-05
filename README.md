@@ -20,13 +20,13 @@
 ## 安装
 
 ```bash
-cd /Users/sunjingjun/Documents/wecom-codex-bridge
+cd /Users/sunjingjun/Desktop/Codex/wecom-codex-bridge
 npm install
 cp .env.example .env
 chmod 600 .env
 ```
 
-把新的企业微信 Secret 写入 `.env`，不要写进代码、Git、日志或对话。此前已经暴露的 Secret 必须先在企业微信后台重置。
+把新的企业微信 Secret 写入 `.env`，不要写进代码、Git、日志或对话。使用当前本机已配置的 Secret；本项目不会要求或自动重置 Secret。
 
 ## 本地检查
 
@@ -50,7 +50,7 @@ npm run start:env
 ```
 
 长期运行可将 `launchd/com.user.wecom-codex-bridge.plist.example` 复制到
-`~/Library/LaunchAgents/` 后加载。加载前必须先创建 `.env`、填写已重置的 Secret，并确认日志目录存在：
+`~/Library/LaunchAgents/` 后加载。加载前必须先创建 `.env`、填写本机现有的 Secret，并确认日志目录存在：
 
 ```bash
 mkdir -p logs
