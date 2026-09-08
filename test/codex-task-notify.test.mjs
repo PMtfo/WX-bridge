@@ -127,6 +127,27 @@ test("Stop Hook 直接提供 last_assistant_message 时仍能发送通知", asyn
   await fs.rm(root, { recursive: true, force: true });
 });
 
+test("现行 Codex transcript 从最后一条真实用户消息提取任务名", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-current-codex-transcript-"));
+  const transcript = path.join(root, "rollout.jsonl");
+  const events = [
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "# AGENTS.md instructions\n整段注入规则" }] } },
+    { type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "主流的 agent 工具有哪些" }] } },
+  ];
+  await fs.writeFile(transcript, `${events.map((event) => JSON.stringify(event)).join("\n")}\n`);
+  const result = await run({
+    session_id: "current-codex-session",
+    turn_id: "current-codex-turn",
+    transcript_path: transcript,
+    last_assistant_message: "已完成工具清单整理。后续 todo：无",
+  }, { root });
+  assert.equal(result.code, 0);
+  const content = JSON.parse(result.stdout).content;
+  assert.match(content, /任务：主流的 agent 工具有哪些/u);
+  assert.doesNotMatch(content, /本机 Codex 任务|AGENTS\.md instructions|注入规则/u);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
 test("当前 Stop 载荷优先于 transcript 中上一轮 completion", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-notify-current-stop-"));
   const transcript = path.join(root, "rollout.jsonl");

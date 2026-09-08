@@ -146,11 +146,14 @@ function findTaskRequest(events, hookPayload) {
     const payload = event?.payload || event;
     const item = payload?.item || {};
     return payload?.type === "item_completed"
-      && ["UserMessage", "user_message"].includes(item?.type);
+      && ["UserMessage", "user_message"].includes(item?.type)
+      || payload?.type === "message" && payload?.role === "user";
   }).at(-1);
   const payload = userEvent?.payload || userEvent || {};
   const item = payload.item || {};
-  const content = Array.isArray(item.content) ? item.content : [];
+  const content = Array.isArray(item.content)
+    ? item.content
+    : Array.isArray(payload.content) ? payload.content : [];
   const value = content.map((part) => part?.text || part?.content || "").join(" ");
   return {
     prompt: String(currentPrompt || value || "本机 Codex 任务").trim(),
