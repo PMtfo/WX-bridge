@@ -31,10 +31,10 @@ export class CodexRunner {
     this.waiters = [];
   }
 
-  async run(prompt, previousSessionId) {
+  async run(prompt, previousSessionId, options = {}) {
     await this.acquire();
     try {
-      return await this.runOne(prompt, previousSessionId);
+      return await this.runOne(prompt, previousSessionId, options);
     } finally {
       this.release();
     }
@@ -54,9 +54,10 @@ export class CodexRunner {
     this.waiters.shift()?.();
   }
 
-  async runOne(prompt, previousSessionId) {
+  async runOne(prompt, previousSessionId, options = {}) {
+    const projectRoot = options.projectRoot || this.config.projectRoot;
     if (this.config.dryRun) {
-      return { text: `[dry-run] 将调用 Codex：${prompt}`, sessionId: previousSessionId };
+      return { text: `[dry-run] 将在 ${projectRoot} 调用 Codex：${prompt}`, sessionId: previousSessionId };
     }
     // `resume` 的参数面与普通 `exec` 不同：工作目录和 sandbox 必须放在顶层。
     const globalArgs = [
@@ -64,7 +65,7 @@ export class CodexRunner {
       "--model", this.config.codexModel,
       "--config", `model_reasoning_effort=${this.config.codexReasoningEffort}`,
       "--config", `service_tier=${this.config.codexServiceTier}`,
-      "--cd", this.config.projectRoot,
+      "--cd", projectRoot,
       "--sandbox", this.config.codexSandbox,
     ];
     const args = previousSessionId
@@ -75,7 +76,7 @@ export class CodexRunner {
     args.push(prompt);
     const env = { ...process.env, CODEX_HOME: this.config.codexHome };
     return new Promise((resolve, reject) => {
-      const child = spawn(this.config.codexCli, args, { cwd: this.config.projectRoot, env, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(this.config.codexCli, args, { cwd: projectRoot, env, stdio: ["ignore", "pipe", "pipe"] });
       let stdout = "";
       let stderr = "";
       const timer = setTimeout(() => {

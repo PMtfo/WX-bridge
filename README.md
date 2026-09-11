@@ -11,6 +11,7 @@
 - 默认启用 `--skip-git-repo-check`，因为桥接目标目录可以不是 Git 仓库；工作目录仍由 `CODEX_PROJECT_ROOT` 固定。
 - 完整配置会被加载，但 Codex CLI 仍受自身 skills context budget 约束；本机实测会提示 `Exceeded skills context budget`，并可能从模型可见列表裁剪部分 Skill 描述。需要特定 Skill 时，应在项目规则或 Prompt 中明确指定其路径/名称，不能宣称所有 Skill 同时注入。
 - 每个企微单聊/群聊映射一个 Codex session，持久化到 `data/sessions.json`（权限 0600）。
+- 三个严格匹配的日报命令会固定在 `/Users/sunjingjun/Documents/项目日报` 调用 `$daily-report-repair-skill`，并使用与普通聊天隔离的日报修复 session：`/检查日报` 只读且不运行生产节点；`/修复日报` 允许修复非发送节点但停在 sender 前；`/修复日报 并补发` 只允许唯一正式 sender 补发未发送且质量通过的主体，不授权更正已发送内容。命令携带附件或额外文字时不会命中确定性路由。
 - 同一进程默认串行执行（`CODEX_MAX_CONCURRENT=1`），避免多个消息共享本机资源时互相污染。
 - 文件交付使用企业微信官方临时素材接口：识别用户请求或 Codex 最终回复中的本地绝对路径，调用 `uploadMedia` 分片上传，再用 `replyMedia(..., 'file', media_id)` 回传。单文件默认最多 50MB，单次最多 20 个、总计 100MB；临时 `media_id` 有效期约 3 天。
 - 入站消息支持文字、链接、图片、文件、小视频和图文混合：文字/链接标题描述 URL 直接作为任务上下文；图片、文件和视频通过官方 `downloadFile(url, aeskey)` 解密下载到 `CODEX_PROJECT_ROOT/.wecom-inbox/<msgid>/`（默认单文件 50MB、单条消息最多 10 个、总计 100MB），再把本地路径交给本机 Codex。图文混合会同时保留文字并下载其中图片。

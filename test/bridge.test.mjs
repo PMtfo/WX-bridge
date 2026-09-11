@@ -124,6 +124,78 @@ test("新的问候语不复用上一轮 Codex session", async () => {
   assert.equal(previousSession, undefined);
 });
 
+test("三个日报命令注入固定 Skill、项目目录和副作用边界", async () => {
+  const handlers = new Map();
+  const calls = [];
+  const sessionReads = [];
+  const sessionWrites = [];
+  const client = { on(event, handler) { handlers.set(event, handler); }, async replyStream() {} };
+  const runner = {
+    async run(prompt, sessionId, options) {
+      calls.push({ prompt, sessionId, options });
+      return { text: "已处理", sessionId: `daily-session-${calls.length}` };
+    },
+  };
+  const sessions = {
+    get(key) { sessionReads.push(key); return key.endsWith(":daily-report-repair") ? { codexSessionId: "daily-session-old" } : undefined; },
+    async set(key, value) { sessionWrites.push({ key, value }); },
+  };
+  const config = { projectRoot: "/tmp/default", maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+
+  for (const [index, command] of ["/检查日报", "/修复日报", "/修复日报 并补发"].entries()) {
+    await handlers.get("message.text")({ body: { msgid: `daily-command-${index}`, msgtype: "text", from: { userid: "user-1" }, text: { content: command } } });
+  }
+
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls.map((item) => item.options), [
+    { projectRoot: "/Users/sunjingjun/Documents/项目日报" },
+    { projectRoot: "/Users/sunjingjun/Documents/项目日报" },
+    { projectRoot: "/Users/sunjingjun/Documents/项目日报" },
+  ]);
+  assert.deepEqual(calls.map((item) => item.sessionId), ["daily-session-old", "daily-session-old", "daily-session-old"]);
+  for (const call of calls) {
+    assert.match(call.prompt, /\$daily-report-repair-skill/);
+    assert.match(call.prompt, /\/Users\/sunjingjun\/Documents\/项目日报/);
+    assert.match(call.prompt, /time-context/);
+  }
+  assert.match(calls[0].prompt, /只读检查/);
+  assert.match(calls[0].prompt, /不运行任何日报生产节点或 sender/);
+  assert.match(calls[1].prompt, /修复尚未完成的非发送节点/);
+  assert.match(calls[1].prompt, /停在 sender 前/);
+  assert.match(calls[2].prompt, /补发尚未发送且质量通过的主体/);
+  assert.match(calls[2].prompt, /不授权更正任何已发送内容/);
+  assert.ok(sessionReads.every((key) => key === "user-1:daily-report-repair"));
+  assert.ok(sessionWrites.every((item) => item.key === "user-1:daily-report-repair"));
+});
+
+test("日报命令必须精确匹配且不能携带附件", async () => {
+  const handlers = new Map();
+  const calls = [];
+  const client = {
+    on(event, handler) { handlers.set(event, handler); },
+    async replyStream() {},
+    async downloadFile() { return { buffer: Buffer.from("fixture"), filename: "note.txt" }; },
+  };
+  const runner = { async run(prompt, sessionId, options) { calls.push({ prompt, sessionId, options }); return { text: "已处理" }; } };
+  const sessions = { get() { return { codexSessionId: "ordinary-session" }; }, async set() {} };
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "wecom-daily-command-"));
+  const config = { projectRoot: root, maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+
+  await handlers.get("message.text")({ body: { msgid: "daily-extra", msgtype: "text", from: { userid: "user-1" }, text: { content: "/修复日报 先看看" } } });
+  await handlers.get("message.file")({ body: { msgid: "daily-file", msgtype: "file", from: { userid: "user-1" }, text: { content: "/检查日报" }, file: { url: "fixture", aeskey: "fixture" } } });
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].sessionId, "ordinary-session");
+  assert.deepEqual(calls[0].options, { projectRoot: undefined });
+  assert.doesNotMatch(calls[0].prompt, /\$daily-report-repair-skill/);
+  assert.equal(calls[1].sessionId, "ordinary-session");
+  assert.deepEqual(calls[1].options, { projectRoot: undefined });
+  assert.match(calls[1].prompt, /企业微信入站附件/);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
 test("Codex 执行期间企微连接被抢占时，重连后仍发送最终回复", async () => {
   const handlers = new Map();
   const replies = [];
@@ -165,8 +237,9 @@ test("Agent 池把 Sun-workbd 和 workbuddy 路由到 workbuddy-local MCP", () =
 
 test("dry-run runner 不启动外部进程并保留 session", async () => {
   const config = { ...loadConfig({ requireWeCom: false }), dryRun: true, maxConcurrent: 1 };
-  const result = await new CodexRunner(config).run("只回复 READY", "session-1");
+  const result = await new CodexRunner(config).run("只回复 READY", "session-1", { projectRoot: "/tmp/daily-report" });
   assert.match(result.text, /dry-run/);
+  assert.match(result.text, /\/tmp\/daily-report/);
   assert.equal(result.sessionId, "session-1");
 });
 
