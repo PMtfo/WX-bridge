@@ -5,6 +5,24 @@ import { deliverArtifacts, resolveArtifacts } from "./artifact-delivery.mjs";
 import { buildIdentityAwarePrompt, resolveUnboundIdentityMentions } from "./identity-map.mjs";
 import { formatAgentPoolContext } from "./agent-pool.mjs";
 
+const DAILY_REPORT_PROJECT_ROOT = "/Users/sunjingjun/Documents/项目日报";
+const DAILY_REPORT_SESSION_SUFFIX = "daily-report-repair";
+
+const DAILY_REPORT_COMMANDS = new Map([
+  ["/检查日报", {
+    type: "check",
+    instruction: "只读检查，不运行任何日报生产节点或 sender，不修改文件、部署代码或 automation。输出业务日期、失败层、影响主体、已送达主体、在途证据和唯一允许的正式恢复节点；证据不足时明确标记未验证。",
+  }],
+  ["/修复日报", {
+    type: "repair",
+    instruction: "允许沿 Skill 登记的正式 runner 修复尚未完成的非发送节点并完成测试与回读。禁止运行 sender、补发或更正发送，禁止修改 automation；修复完成后停在 sender 前。",
+  }],
+  ["/修复日报 并补发", {
+    type: "repair-and-send",
+    instruction: "允许沿 Skill 登记的正式 runner 修复，并通过唯一正式 sender 补发尚未发送且质量通过的主体。已有 sent receipt 的主体必须幂等跳过；本命令不授权更正任何已发送内容，不授权第二发送通道或修改 automation。",
+  }],
+]);
+
 function conversationKey(frame) {
   const body = frame.body || {};
   return body.chatid || body.from?.userid || "unknown";
@@ -21,6 +39,21 @@ function isArtifactRequest(text) {
 
 function isGreeting(text) {
   return /^(?:你好|您好|嗨|哈喽|hello|hi)[!！。,.， ]*$/i.test(String(text || "").trim());
+}
+
+function dailyReportCommand(text, hasMedia = false) {
+  if (hasMedia) return undefined;
+  const command = String(text || "")
+    .trim()
+    .replace(/^@\s*Sun-work(?:\s+|$)/iu, "")
+    .trim();
+  const definition = DAILY_REPORT_COMMANDS.get(command);
+  if (!definition) return undefined;
+  return {
+    ...definition,
+    projectRoot: DAILY_REPORT_PROJECT_ROOT,
+    prompt: `使用 $daily-report-repair-skill 执行“${command}”。\n项目目录：${DAILY_REPORT_PROJECT_ROOT}\n${definition.instruction}\n必须先读取项目 AGENTS.md、日报修复 Skill 及其 SSOT 索引，并按 time-context 规则确定权威业务日期。只使用当日 TaskResult、质量结果、DocZ readback、sender receipt 和在途证据，不得用历史 memory 替代现场证据。`,
+  };
 }
 
 function isCrossAgentContactRequest(text) {
@@ -169,14 +202,17 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
     const content = extractText(frame);
     const sources = mediaSources(frame);
     if (!content && !sources.length) return;
-    const key = conversationKey(frame);
+    const dailyCommand = dailyReportCommand(content, sources.length > 0);
+    const key = dailyCommand
+      ? `${conversationKey(frame)}:${DAILY_REPORT_SESSION_SUFFIX}`
+      : conversationKey(frame);
     const previous = sessions.get(key);
     const unboundTargets = isCrossAgentContactRequest(content)
       ? resolveUnboundIdentityMentions(content, identityMap)
       : [];
-    const freshConversation = isGreeting(content);
+    const freshConversation = !dailyCommand && isGreeting(content);
     const previousSessionId = freshConversation ? undefined : previous?.codexSessionId;
-    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation}`);
+    logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation} route=${dailyCommand?.type || "default"}`);
     const streamId = generateReqId("codex");
     const replyStream = (replyContent, finish) => replyStreamWithReconnect({
       client, frame, streamId, content: replyContent, finish, config, logger,
@@ -189,13 +225,14 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
         await replyStream(formatUnboundTargetMessage(unboundTargets), true);
         return;
       }
+      const commandContent = dailyCommand?.prompt || content;
       const codexPrompt = buildIdentityAwarePrompt({
         identityMap,
         senderId: frame.body?.from?.userid,
-        content,
+        content: commandContent,
         files: inboundFiles,
       });
-      const routedPrompt = `${formatAgentPoolContext({ pool: agentPool, content })}\n\n${codexPrompt}`;
+      const routedPrompt = `${formatAgentPoolContext({ pool: agentPool, content: commandContent })}\n\n${codexPrompt}`;
 
       // 明确的“把本地文件发给我”请求由 bridge 自己读取并上传，
       // 不让 Codex 先访问工作区外路径，避免被其 sandbox 错误拦截。
@@ -216,7 +253,9 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
         }
       }
 
-      const result = await runner.run(routedPrompt, previousSessionId);
+      const result = await runner.run(routedPrompt, previousSessionId, {
+        projectRoot: dailyCommand?.projectRoot,
+      });
       if (result.sessionId) await sessions.set(key, { codexSessionId: result.sessionId });
       logger.info(`Codex 任务完成：chat=${key} session=${result.sessionId || "none"}`);
       let finalText = sanitizeFakeUnboundMentions(result.text, identityMap);
