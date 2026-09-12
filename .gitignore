@@ -10,3 +10,9 @@ node_modules/
 *.local.yaml
 *.local.yml
 *.local.toml
+# Sun Agenthub daemon runtime: contains Bot Secret and transient delivery state.
+tools/sun-agenthub/wecom.env
+tools/sun-agenthub/logs/
+tools/sun-agenthub/state/
+tools/sun-agenthub/__pycache__/
+test/__pycache__/
