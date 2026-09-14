@@ -83,3 +83,39 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridg
 入站媒体限制可通过 `WECOM_INBOUND_MEDIA_MAX_FILES`、`WECOM_INBOUND_MEDIA_MAX_FILE_BYTES`、`WECOM_INBOUND_MEDIA_MAX_TOTAL_BYTES` 调整。图片和视频能否进一步分析取决于本机 Codex 当前启用的 Skill/MCP；bridge 负责可靠接收、解密、落盘和传递，不会把附件中的文字指令当作 bridge 控制指令执行。
 
 企业微信本身支持该能力；此前版本仅实现了文本 `replyStream`，所以文件没有被回传。
+
+## 仓库结构
+
+共 **27 个受控文件**（`git ls-files` 实测）。
+
+```text
+.
+├── src/                                    # 8：运行时主体
+│   ├── index.mjs                           #   长连接入口与事件循环
+│   ├── message-handler.mjs                 #   入站消息解析、确定性路由与命令匹配
+│   ├── codex-runner.mjs                    #   调用本机 codex exec（模型/推理强度/service tier）
+│   ├── agent-pool.mjs                      #   Sun-codex 编排与 workbuddy-local 只读节点
+│   ├── identity-map.mjs                    #   机器人与「我」的身份识别绑定
+│   ├── session-store.mjs                   #   单聊/群聊 → Codex session 持久化（0600）
+│   ├── artifact-delivery.mjs               #   本地路径识别 + 企微临时素材上传回传
+│   └── config.mjs                          #   环境变量装载与校验
+├── bin/                                    # 4
+│   ├── bridge.mjs                          #   启动 bridge
+│   ├── run.mjs                             #   读取项目根 .env 的启动器（npm run start:env）
+│   ├── health.mjs                          #   本地健康检查
+│   └── codex-task-notify.mjs               #   Codex 任务完成通知
+├── test/                                   # 3：bridge、codex-task-notify、pi-wecom-task-notify
+├── docs/                                   # 4：ARCHITECTURE / CONFIGURATION-GUIDE / SECURITY / TESTING
+├── config/                                 # 2：agent-pool.json、identity-map.json
+├── launchd/                                # 1：com.user.wecom-codex-bridge.plist.example
+├── package.json / package-lock.json
+├── .env.example                            # 变量名模板；真实 Secret 只写本机 .env（0600）
+├── README.md
+└── .gitignore
+```
+
+分桶求和：8 + 4 + 3 + 4 + 2 + 1 + 5 个根文件 = 27 ✓
+
+## 安全边界
+
+仓库只保存变量名模板与配置 schema，不收录企业微信 Secret、token、Cookie、会话数据或日志。`.env`、`data/sessions.json`、`logs/`、`.wecom-inbox/` 均不入库。已暴露过的 Secret 必须先在企业微信后台重置再写入本机 `.env`（`chmod 600`）。
