@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
-import { createWeComTaskNotifyExtension } from "/Users/sunjingjun/.pi/agent/extensions/wecom-task-notify.js";
+
+// 被通知扩展是运行机上的本机文件，仓库不含副本：
+// 优先读 PI_WECOM_NOTIFY_EXTENSION，其次回落到默认路径；找不到时跳过整组用例，
+// 避免在没有该扩展的机器上让 npm test 直接失败。
+const EXTENSION_PATH = process.env.PI_WECOM_NOTIFY_EXTENSION
+  || path.join(os.homedir(), ".pi/agent/extensions/wecom-task-notify.js");
+const { createWeComTaskNotifyExtension } = fs.existsSync(EXTENSION_PATH)
+  ? await import(EXTENSION_PATH)
+  : {};
+const skipReason = createWeComTaskNotifyExtension ? false : `本机未安装 ${EXTENSION_PATH}`;
+const testNotify = (name, fn) => test(name, { skip: skipReason }, fn);
 
 function harness({ pending = false } = {}) {
   const handlers = new Map();
@@ -23,7 +36,7 @@ function harness({ pending = false } = {}) {
   return { handlers, payloads, ctx };
 }
 
-test("Pi settled 生成一次统一通知载荷", () => {
+testNotify("Pi settled 生成一次统一通知载荷", () => {
   const item = harness();
   item.handlers.get("before_agent_start")({ prompt: "接入 Pi 完成通知" });
   item.handlers.get("turn_end")({ message: {
@@ -47,7 +60,7 @@ test("Pi settled 生成一次统一通知载荷", () => {
   });
 });
 
-test("有 pending 自动续写时等待最终 settled", () => {
+testNotify("有 pending 自动续写时等待最终 settled", () => {
   const item = harness({ pending: true });
   item.handlers.get("before_agent_start")({ prompt: "处理长任务" });
   item.handlers.get("turn_end")({ message: { role: "assistant", content: "处理中" } });
@@ -55,7 +68,7 @@ test("有 pending 自动续写时等待最终 settled", () => {
   assert.equal(item.payloads.length, 0);
 });
 
-test("pending 后进入下一轮仍会补发上一任务通知", () => {
+testNotify("pending 后进入下一轮仍会补发上一任务通知", () => {
   const handlers = new Map();
   const payloads = [];
   const deferred = [];
@@ -91,7 +104,7 @@ test("pending 后进入下一轮仍会补发上一任务通知", () => {
   ]);
 });
 
-test("新用户轮次启动即冲刷上一轮 settled 候选", () => {
+testNotify("新用户轮次启动即冲刷上一轮 settled 候选", () => {
   const handlers = new Map();
   const payloads = [];
   const deferred = [];
@@ -119,7 +132,7 @@ test("新用户轮次启动即冲刷上一轮 settled 候选", () => {
   assert.deepEqual(payloads.map((item) => [item.prompt, item.turn_id]), [["第一轮", "first"]]);
 });
 
-test("自动续写提示不覆盖原始提问和时间", () => {
+testNotify("自动续写提示不覆盖原始提问和时间", () => {
   const item = harness();
   item.handlers.get("before_agent_start")({ prompt: "原始用户问题" });
   item.handlers.get("before_agent_start")({ prompt: "上一轮回复没有正常结束（原因：length）。\n请继续" });
@@ -129,7 +142,7 @@ test("自动续写提示不覆盖原始提问和时间", () => {
   assert.equal(item.payloads[0].prompt_at, "2026-09-07T12:00:00.000Z");
 });
 
-test("延迟回调遇到下一真实轮次时最终不丢失任一通知", () => {
+testNotify("延迟回调遇到下一真实轮次时最终不丢失任一通知", () => {
   const handlers = new Map();
   const payloads = [];
   const deferred = [];
@@ -163,7 +176,7 @@ test("延迟回调遇到下一真实轮次时最终不丢失任一通知", () =>
   ]);
 });
 
-test("非交互模式关闭 session 后 ctx stale 仍发送 settled 通知且不抛错", () => {
+testNotify("非交互模式关闭 session 后 ctx stale 仍发送 settled 通知且不抛错", () => {
   const handlers = new Map();
   const payloads = [];
   const deferred = [];
