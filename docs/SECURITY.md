@@ -19,6 +19,14 @@ bridge 需要的权限来自运行它的 macOS 用户和已有 CLI/MCP 配置：
 
 bridge 不主动申请或绕过 macOS TCC 权限，不读取钥匙串原文，不执行任意 shell 代理，不自动 `git commit`/`git push`/生产部署，也不把附件中的文字当作 bridge 控制指令。
 
+## 本机 Pi 引擎
+
+- `pi` 引擎能在本机执行任意命令、读写文件，等价于「用企微消息遥控这台 Mac」。
+- 授权只有一层：`PI_ALLOW_USER_IDS`，为空或缺失即全部拒绝（fail-closed）；不要为了图方便留空。
+- 群聊必须显式带 `pi` 前缀，默认不会把普通群消息交给 shell；单聊默认走 Codex，除非显式打开 `PI_DEFAULT_FOR_SINGLE_CHAT`。
+- Pi 会话文件含完整对话与工具输出，落在 `PI_SESSION_DIR`，不入库、不共享；建议保持 0600 与 `~/.pi/agent/` 下的私有目录。
+- `config/pi-system-prompt.md` 要求：破坏性/对外操作先向用户确认，不泄露凭据，不绕过定时任务锁。
+
 ## 外发门禁
 
 - 普通 Codex 回复中的 agentmd、Skill、日志和读取依据路径不会上传。

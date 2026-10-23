@@ -7,11 +7,28 @@
   → @wecom/aibot-node-sdk
   → 入站消息解析（文字 / 链接 / 图片 / 文件 / 视频 / mixed）
   → 本地媒体解密落盘（仅当前任务附件）
+  → 本机 pi 前缀路由（pi / #pi / /pi，或单聊默认）
   → 身份识别（identity-map.json）
   → Agent 池路由（agent-pool.json）
-  → 本机 codex exec
+  → 本机 pi（prefix 命中）或本机 codex exec
   → 流式回复当前企微会话
 ```
+
+## 双引擎路由
+
+| 条件 | 引擎 | 会话 key | 说明 |
+| --- | --- | --- | --- |
+| 带附件（图片/文件/视频/mixed） | Codex | `chat` | 附件下载与交付仍走原链路 |
+| 去掉 @ 后以 `pi` / `#pi` / `/pi` 开头 | Pi | `chat:pi` | 前缀后需是空格/冒号/逗号/中文 |
+| 单聊且 `PI_DEFAULT_FOR_SINGLE_CHAT=true` | Pi | `chat:pi` | 默认关闭，避免劫持全部单聊 |
+| 其他 | Codex | `chat` | 原有行为不变 |
+
+Pi 引擎排他规则：
+
+- `PI_ALLOW_USER_IDS` 为空或缺失即全部拒绝（fail-closed），不继承 Codex 链路权限；
+- 同一进程内与 Codex 共用串行队列（`CODEX_MAX_CONCURRENT`），不会并发抢本机资源；
+- 会话 id 由 `sha1(会话 key + ":pi")` 稳定生成，进程重启后仍能续接；
+- 进度帧按 1.5s 节流，终帧为完整结果。
 
 默认编排者是 `Sun-codex`。用户显式提及 `Sun-workbd`、`workbuddy` 或 `WorkBuddy` 时，bridge 会在 Codex 上下文中标记目标为 `workbuddy-local`；当前该 MCP 是只读桥，bridge 不会伪造“已向 WorkBuddy 发出写任务”。
 

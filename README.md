@@ -1,11 +1,12 @@
 # wecom-codex-bridge
 
-企业微信智能机器人 WebSocket 长连接 → 本机完整 Codex CLI → 当前 Model 平台配置。
+企业微信智能机器人 WebSocket 长连接 → 本机完整 Codex CLI / 本机 pi → 当前 Model 平台配置。
 
 ## 当前架构
 
 - 企业微信通道使用官方 `@wecom/aibot-node-sdk` 长连接。
 - Codex 使用 `/Applications/ChatGPT.app/Contents/Resources/codex exec`。
+- 并存一个本机 `pi` 引擎：群聊里以 `pi` / `#pi` / `/pi` 开头，或把 `PI_DEFAULT_FOR_SINGLE_CHAT` 设为 `true` 后的单聊，会改由本机 `pi -p --mode json` 执行。它能跑 shell、读写文件、加载 Skill，进度以流式帧回传。`pi` 引擎有独立授权名单（`PI_ALLOW_USER_IDS`，为空即全拒），与 Codex 链路互不影响；两条链路使用各自的会话，`chat:pi` 与 `chat` 不会互相污染。详见下文「本机 Pi 引擎」。
 - 企业微信 bridge 默认显式使用 `openai-gpt-5.6-luna`、`xhigh` 推理强度和 `fast` service tier；这些只对 bridge 生效，不修改桌面 Codex 的全局默认模型。
 - 默认 `CODEX_HOME=/Users/sunjingjun/.codex`，因此复用本机 Model 平台、插件、MCP、hooks 和配置。
 - 默认启用 `--skip-git-repo-check`，因为桥接目标目录可以不是 Git 仓库；工作目录仍由 `CODEX_PROJECT_ROOT` 固定。
@@ -69,6 +70,45 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridg
 
 如果测试后完全没有日志，先检查 `launchctl print gui/$(id -u)/com.user.wecom-codex-bridge`；如果服务不存在，说明 bridge 没有加载。`npm run start:env` 在缺少 `.env` 或机器人变量时会直接报错退出，不会静默等待。
 
+## 本机 Pi 引擎
+
+`src/pi-runner.mjs` 驱动本机 pi CLI，`src/message-handler.mjs` 在最前面做前缀路由：
+
+```text
+企微消息
+  → 有附件？                     → 仍走 Codex 链路（附件下载/交付不变）
+  → 以 pi / #pi / /pi 开头？      → 本机 Pi 引擎
+  → 单聊且 PI_DEFAULT_FOR_SINGLE_CHAT=true？ → 本机 Pi 引擎
+  → 其他                          → Codex 链路（原行为）
+```
+
+用法：
+
+```text
+@Sun-codex pi 看一下今天项目日报的产物齐不齐
+@Sun-codex #pi 把 output 里昨天的图拷到 tmp 对比
+pi 后面不跟问题会回用法提示；未授权 userid 会被拒绝
+```
+
+关键约定：
+
+- 前缀后面必须是空格、冒号、逗号或中文，`pick`、`api`、`pipeline` 不会误触发；开头 `@机器人名` 会被剥离。
+- 会话：`--session-id wecom-<sha1(会话key+":pi")前12位>`，落在 `PI_SESSION_DIR`（默认 `~/.pi/agent/wecom-bot/sessions`），同一群/单聊多轮续接。
+- 进度：工具调用与文本增量按 1.5s 节流回传，最多保留 6 行工具摘要；终帧为完整结果。
+- 超时：`PI_TASK_TIMEOUT_MS`（默认 15 分钟）先 SIGTERM，`PI_KILL_GRACE_MS`（默认 5s）后 SIGKILL。
+- 并发：复用 `CODEX_MAX_CONCURRENT` 的串行队列，避免 Codex 与 Pi 同时抢占本机资源。
+- 授权：`PI_ALLOW_USER_IDS` 逗号分隔；为空或缺失时所有 `pi` 请求都被拒绝（fail-closed），不继承 Codex 链路的权限。
+
+最小配置：
+
+```dotenv
+PI_ENABLED=true
+PI_ALLOW_USER_IDS=<你的企微 userid>
+PI_PROJECT_ROOT=/Users/sunjingjun/Documents
+PI_MODEL=X/model-deepseek-v4.1-flash
+PI_THINKING=high
+```
+
 ## 重要边界
 
 方案 A 的能力边界很宽：企微消息会进入本机完整 Codex 配置，因此可能触达本机启用的 MCP、插件和项目工具。上线前建议至少限制企微机器人使用者、项目目录和危险操作确认策略。
@@ -90,10 +130,11 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridg
 
 ```text
 .
-├── src/                                    # 8：运行时主体
+├── src/                                    # 9：运行时主体
 │   ├── index.mjs                           #   长连接入口与事件循环
 │   ├── message-handler.mjs                 #   入站消息解析、确定性路由与命令匹配
 │   ├── codex-runner.mjs                    #   调用本机 codex exec（模型/推理强度/service tier）
+│   ├── pi-runner.mjs                       #   调用本机 pi（前缀路由、进度、会话、超时）
 │   ├── agent-pool.mjs                      #   Sun-codex 编排与 workbuddy-local 只读节点
 │   ├── identity-map.mjs                    #   机器人与「我」的身份识别绑定
 │   ├── session-store.mjs                   #   单聊/群聊 → Codex session 持久化（0600）
@@ -104,9 +145,9 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridg
 │   ├── run.mjs                             #   读取项目根 .env 的启动器（npm run start:env）
 │   ├── health.mjs                          #   本地健康检查
 │   └── codex-task-notify.mjs               #   Codex 任务完成通知
-├── test/                                   # 3：bridge、codex-task-notify、pi-wecom-task-notify
+├── test/                                   # 5：bridge、codex-task-notify、pi-wecom-task-notify、pi-runner、pi-routing
 ├── docs/                                   # 4：ARCHITECTURE / CONFIGURATION-GUIDE / SECURITY / TESTING
-├── config/                                 # 2：agent-pool.json、identity-map.json
+├── config/                                 # 3：agent-pool.json、identity-map.json、pi-system-prompt.md
 ├── launchd/                                # 1：com.user.wecom-codex-bridge.plist.example
 ├── package.json / package-lock.json
 ├── .env.example                            # 变量名模板；真实 Secret 只写本机 .env（0600）
@@ -114,7 +155,7 @@ launchctl bootout gui/$(id -u) ~/Library/LaunchAgents/com.user.wecom-codex-bridg
 └── .gitignore
 ```
 
-分桶求和：8 + 4 + 3 + 4 + 2 + 1 + 5 个根文件 = 27 ✓
+分桶求和：9 + 4 + 5 + 4 + 3 + 1 + 5 个根文件 = 31 ✓
 
 ## 安全边界
 

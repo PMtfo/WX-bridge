@@ -12,7 +12,7 @@ export class SessionStore {
     try {
       const data = JSON.parse(await fs.readFile(this.file, "utf8"));
       for (const [key, value] of Object.entries(data)) {
-        if (value?.codexSessionId && Date.now() - value.updatedAt <= this.ttlMs) {
+        if ((value?.codexSessionId || value?.piSessionId) && Date.now() - value.updatedAt <= this.ttlMs) {
           this.sessions.set(key, value);
         }
       }

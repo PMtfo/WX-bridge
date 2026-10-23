@@ -51,6 +51,27 @@ CODEX_MAX_CONCURRENT=1
 CODEX_TASK_TIMEOUT_MS=900000
 WECOM_REPLY_RECONNECT_ATTEMPTS=3
 WECOM_REPLY_RECONNECT_TIMEOUT_MS=45000
+
+可选的本机 Pi 引擎（与 Codex 并存）：
+
+```dotenv
+PI_ENABLED=true
+# 逗号分隔的企微 userid；为空即所有 pi 请求都被拒绝（fail-closed）
+PI_ALLOW_USER_IDS=
+PI_CLI_PATH=/Users/sunjingjun/.pi/npm/bin/pi
+PI_PROJECT_ROOT=/Users/sunjingjun/Documents
+PI_MODEL=X/model-deepseek-v4.1-flash
+PI_THINKING=high
+PI_TASK_TIMEOUT_MS=900000
+PI_KILL_GRACE_MS=5000
+PI_SESSION_DIR=/Users/sunjingjun/.pi/agent/wecom-bot/sessions
+PI_TRIGGER_PREFIXES=pi,#pi,/pi
+# 单聊是否默认全部走 pi；默认 false，必须显式开启
+PI_DEFAULT_FOR_SINGLE_CHAT=false
+PI_SYSTEM_PROMPT_PATH=<项目根>/config/pi-system-prompt.md
+```
+
+`PI_MODEL` 需要与 `~/.pi/agent/models.json` 里的 provider/model 对应；`PI_THINKING` 取 pi 支持的档位（off/minimal/low/medium/high/xhigh/max）。`PI_SESSION_DIR` 建议放在 `~/.pi/agent/` 下，不要放进 `~/.pi/agent/sessions/`，否则企微会话会出现在 Pi 的项目会话列表里。
 ```
 
 `CODEX_HOME` 决定复用哪套本机 Codex 配置，包含本机可见的规则、Skills、MCP 和记忆路径。bridge 不会把所有 Skill 内容强行注入每次请求；当 Skill 上下文过大时，Codex 可能裁剪描述，重要任务应在消息中明确要求使用 Skill 或给出路径。

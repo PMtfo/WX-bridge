@@ -24,6 +24,14 @@ export function loadConfig({ requireWeCom = true } = {}) {
   const codexCli = process.env.CODEX_CLI_PATH || "/Applications/ChatGPT.app/Contents/Resources/codex";
   const identityMapPath = process.env.WECOM_IDENTITY_MAP_PATH || path.join(bridgeRoot, "config", "identity-map.json");
   const agentPoolPath = process.env.WECOM_AGENT_POOL_PATH || path.join(bridgeRoot, "config", "agent-pool.json");
+  const piAllowUserIds = String(process.env.PI_ALLOW_USER_IDS || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  const piTriggerPrefixes = String(process.env.PI_TRIGGER_PREFIXES || "pi,#pi,/pi")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
 
   return {
     bridgeRoot,
@@ -52,6 +60,21 @@ export function loadConfig({ requireWeCom = true } = {}) {
     replyReconnectAttempts: integer("WECOM_REPLY_RECONNECT_ATTEMPTS", 3, 1, 10),
     replyReconnectTimeoutMs: integer("WECOM_REPLY_RECONNECT_TIMEOUT_MS", 45_000, 1_000, 5 * 60 * 1000),
     sessionTtlMs: integer("CODEX_SESSION_TTL_MS", 24 * 60 * 60 * 1000, 60_000, 30 * 24 * 60 * 60 * 1000),
+    // ── 本机 Pi 引擎（与 Codex 并存，前缀路由） ──
+    // 默认启用，但 allowlist 为空时任何 pi 请求都会被拒绝（fail-closed）。
+    piEnabled: !/^(0|false|no)$/i.test(process.env.PI_ENABLED || "true"),
+    piAllowUserIds,
+    piCliPath: process.env.PI_CLI_PATH || path.join(os.homedir(), ".pi/npm/bin/pi"),
+    piProjectRoot: process.env.PI_PROJECT_ROOT || projectRoot,
+    piModel: process.env.PI_MODEL || "X/model-deepseek-v4.1-flash",
+    piThinking: process.env.PI_THINKING || "high",
+    piTaskTimeoutMs: integer("PI_TASK_TIMEOUT_MS", 15 * 60 * 1000, 30_000, 60 * 60 * 1000),
+    piKillGraceMs: integer("PI_KILL_GRACE_MS", 5_000, 100, 60_000),
+    piSessionDir: process.env.PI_SESSION_DIR || path.join(os.homedir(), ".pi/agent/wecom-bot/sessions"),
+    piTriggerPrefixes,
+    piDefaultForSingleChat: /^(1|true|yes)$/i.test(process.env.PI_DEFAULT_FOR_SINGLE_CHAT || ""),
+    piSystemPromptPath: process.env.PI_SYSTEM_PROMPT_PATH || path.join(bridgeRoot, "config", "pi-system-prompt.md"),
+    piSystemPrompt: process.env.PI_SYSTEM_PROMPT || "",
     dryRun: /^(1|true|yes)$/i.test(process.env.BRIDGE_DRY_RUN || ""),
   };
 }

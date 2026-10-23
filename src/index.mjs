@@ -3,6 +3,7 @@ import path from "node:path";
 import AiBot from "@wecom/aibot-node-sdk";
 import { loadConfig } from "./config.mjs";
 import { CodexRunner } from "./codex-runner.mjs";
+import { PiRunner } from "./pi-runner.mjs";
 import { registerMessageHandlers } from "./message-handler.mjs";
 import { SessionStore } from "./session-store.mjs";
 import { loadIdentityMap } from "./identity-map.mjs";
@@ -17,6 +18,7 @@ async function main() {
   const sessions = new SessionStore(path.join(config.bridgeRoot, "data", "sessions.json"), config.sessionTtlMs);
   await sessions.load();
   const runner = new CodexRunner(config, logger);
+  const piRunner = config.piEnabled ? new PiRunner(config, logger) : null;
   const client = new AiBot.WSClient({ botId: config.botId, secret: config.botSecret, maxReconnectAttempts: -1, logger });
   client.on("connected", () => logger.info("企微 WebSocket 已连接"));
   client.on("authenticated", () => logger.info("企微机器人认证成功"));
@@ -41,7 +43,7 @@ async function main() {
       logger.info(`收到企微${type}消息：msgid=${body.msgid || "unknown"} chat=${body.chatid || body.from?.userid || "unknown"}`);
     });
   }
-  registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger });
+  registerMessageHandlers({ client, runner, piRunner, sessions, config, identityMap, agentPool, logger });
   client.connect();
   const stop = () => { client.disconnect(); process.exit(0); };
   process.once("SIGINT", stop);

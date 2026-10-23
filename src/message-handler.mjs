@@ -4,6 +4,7 @@ import { generateReqId } from "@wecom/aibot-node-sdk";
 import { deliverArtifacts, resolveArtifacts } from "./artifact-delivery.mjs";
 import { buildIdentityAwarePrompt, resolveUnboundIdentityMentions } from "./identity-map.mjs";
 import { formatAgentPoolContext } from "./agent-pool.mjs";
+import { piRequested, piSessionIdFor } from "./pi-runner.mjs";
 
 const DAILY_REPORT_PROJECT_ROOT = "/Users/sunjingjun/Documents/项目日报";
 const DAILY_REPORT_SESSION_SUFFIX = "daily-report-repair";
@@ -190,7 +191,7 @@ async function replyStreamWithReconnect({ client, frame, streamId, content, fini
   throw lastError;
 }
 
-export function registerMessageHandlers({ client, runner, sessions, config, identityMap, agentPool, logger = console }) {
+export function registerMessageHandlers({ client, runner, piRunner, sessions, config, identityMap, agentPool, logger = console }) {
   const handledMessageIds = new Set();
   const handleMessage = async (frame) => {
     const messageId = frame.body?.msgid;
@@ -212,6 +213,52 @@ export function registerMessageHandlers({ client, runner, sessions, config, iden
       : [];
     const freshConversation = !dailyCommand && isGreeting(content);
     const previousSessionId = freshConversation ? undefined : previous?.codexSessionId;
+    // ── 本机 Pi 引擎：群聊前缀 pi / #pi / /pi，或 PI_DEFAULT_FOR_SINGLE_CHAT 开启后的单聊 ──
+    if (piRunner) {
+      const piRoute = piRequested({
+        text: content,
+        hasMedia: sources.length > 0,
+        chattype: frame.body?.chattype,
+        userId: frame.body?.from?.userid,
+        config,
+      });
+      if (piRoute.hit) {
+        const piKey = `${conversationKey(frame)}:pi`;
+        const piStreamId = generateReqId("pi");
+        const replyPiStream = (replyContent, finish) => replyStreamWithReconnect({
+          client, frame, streamId: piStreamId, content: replyContent, finish, config, logger,
+        });
+        try {
+          if (!piRoute.authorized) {
+            logger.warn(`本机 Pi 请求被拒：未授权 userid=${frame.body?.from?.userid || "unknown"} via=${piRoute.via}`);
+            await replyPiStream("本机 Pi 只对授权账号开放，不能替你执行。", true);
+            return;
+          }
+          if (!piRoute.question) {
+            await replyPiStream("pi 后面要跟具体问题。例：pi 看一下今天日报的产物齐不齐", true);
+            return;
+          }
+          const previousPi = sessions.get(piKey);
+          const piSessionId = previousPi?.piSessionId || piSessionIdFor(piKey);
+          logger.info(`开始处理本机 Pi 任务：chat=${piKey} via=${piRoute.via} session=${piSessionId}`);
+          await replyPiStream("已收到，正在调用本机 Pi…", false);
+          const result = await piRunner.run(piRoute.question, piSessionId, {
+            sessionId: piSessionId,
+            onProgress: (progress) => replyPiStream(progress, false),
+          });
+          if (result.sessionId) await sessions.set(piKey, { piSessionId: result.sessionId });
+          logger.info(`本机 Pi 任务完成：chat=${piKey} session=${result.sessionId || "none"}`);
+          await replyPiStream(clip(result.text, config.maxReplyChars), true);
+        } catch (error) {
+          logger.error("本机 Pi 任务失败", error);
+          const partial = error.text ? `\n\n已产出的部分：\n${clip(error.text, config.maxReplyChars)}` : "";
+          await replyPiStream(`本机 Pi 执行失败：${clip(error.message, 2_000)}${partial}`, true)
+            .catch((replyError) => logger.error("企微回复失败", replyError));
+        }
+        return;
+      }
+    }
+
     logger.info(`开始处理 Codex 任务：chat=${key} resumed=${Boolean(previousSessionId)} fresh=${freshConversation} route=${dailyCommand?.type || "default"}`);
     const streamId = generateReqId("codex");
     const replyStream = (replyContent, finish) => replyStreamWithReconnect({
