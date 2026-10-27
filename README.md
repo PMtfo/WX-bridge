@@ -1,4 +1,4 @@
-# wecom-codex-bridge
+# WX-bridge（原 wecom-codex-bridge）
 
 企业微信智能机器人 WebSocket 长连接 → 本机完整 Codex CLI / 本机 pi → 当前 Model 平台配置。
 
