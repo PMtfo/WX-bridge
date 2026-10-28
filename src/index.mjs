@@ -8,6 +8,7 @@ import { registerMessageHandlers } from "./message-handler.mjs";
 import { SessionStore } from "./session-store.mjs";
 import { loadIdentityMap } from "./identity-map.mjs";
 import { loadAgentPool } from "./agent-pool.mjs";
+import { createServerDisconnectReconnect } from "./server-disconnect-reconnect.mjs";
 
 const logger = console;
 
@@ -23,7 +24,19 @@ async function main() {
   client.on("connected", () => logger.info("企微 WebSocket 已连接"));
   client.on("authenticated", () => logger.info("企微机器人认证成功"));
   client.on("reconnecting", (attempt) => logger.warn(`企微连接重试：${attempt}`));
-  client.on("disconnected", (reason) => logger.warn(`企微连接断开：${reason}`));
+
+  // 服务端因新连接踢掉旧连接时官方 SDK 不自动重连，由这里接管（见模块头部注释）。
+  const reconnector = createServerDisconnectReconnect({
+    connect: () => client.connect(),
+    baseDelayMs: config.serverDisconnectReconnectBaseDelayMs,
+    maxDelayMs: config.serverDisconnectReconnectMaxDelayMs,
+    logger,
+  });
+  client.on("authenticated", () => reconnector.handleAuthenticated());
+  client.on("disconnected", (reason) => {
+    logger.warn(`企微连接断开：${reason}`);
+    reconnector.handleDisconnect(reason);
+  });
   client.on("error", (error) => logger.error("企微客户端错误", error));
   client.on("message", (frame) => {
     const body = frame.body || {};
@@ -45,7 +58,7 @@ async function main() {
   }
   registerMessageHandlers({ client, runner, piRunner, sessions, config, identityMap, agentPool, logger });
   client.connect();
-  const stop = () => { client.disconnect(); process.exit(0); };
+  const stop = () => { reconnector.stop(); client.disconnect(); process.exit(0); };
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
 }

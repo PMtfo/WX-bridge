@@ -32,6 +32,17 @@ export function loadConfig({ requireWeCom = true } = {}) {
     .split(",")
     .map((value) => value.trim())
     .filter(Boolean);
+  const codexTriggerPrefixes = String(
+    process.env.CODEX_TRIGGER_PREFIXES === undefined ? "codex,#codex,/codex" : process.env.CODEX_TRIGGER_PREFIXES,
+  )
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+  // 指定群默认走 Pi（逗号分隔 chatid）；PI_DEFAULT_FOR_GROUP 打开时所有群都默认走 Pi。
+  const piDefaultChatIds = String(process.env.PI_DEFAULT_CHAT_IDS || "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
 
   return {
     bridgeRoot,
@@ -59,6 +70,10 @@ export function loadConfig({ requireWeCom = true } = {}) {
     inboundMediaMaxTotalBytes: integer("WECOM_INBOUND_MEDIA_MAX_TOTAL_BYTES", 100 * 1024 * 1024, 1, 1_000 * 1024 * 1024),
     replyReconnectAttempts: integer("WECOM_REPLY_RECONNECT_ATTEMPTS", 3, 1, 10),
     replyReconnectTimeoutMs: integer("WECOM_REPLY_RECONNECT_TIMEOUT_MS", 45_000, 1_000, 5 * 60 * 1000),
+    // 服务端因新连接踢掉旧连接时的退避重订阅参数。SDK 对这种断线不自动重连，
+    // 由 index.mjs 接管；基础延迟不宜太小，以免与真正的抢占者反复互踢。
+    serverDisconnectReconnectBaseDelayMs: integer("WECOM_SERVER_DISCONNECT_RECONNECT_BASE_MS", 3_000, 500, 60_000),
+    serverDisconnectReconnectMaxDelayMs: integer("WECOM_SERVER_DISCONNECT_RECONNECT_MAX_MS", 60_000, 1_000, 10 * 60 * 1000),
     sessionTtlMs: integer("CODEX_SESSION_TTL_MS", 24 * 60 * 60 * 1000, 60_000, 30 * 24 * 60 * 60 * 1000),
     // ── 本机 Pi 引擎（与 Codex 并存，前缀路由） ──
     // 默认启用，但 allowlist 为空时任何 pi 请求都会被拒绝（fail-closed）。
@@ -72,9 +87,14 @@ export function loadConfig({ requireWeCom = true } = {}) {
     piKillGraceMs: integer("PI_KILL_GRACE_MS", 5_000, 100, 60_000),
     piSessionDir: process.env.PI_SESSION_DIR || path.join(os.homedir(), ".pi/agent/wecom-bot/sessions"),
     piTriggerPrefixes,
+    codexTriggerPrefixes,
+    piDefaultChatIds,
     piDefaultForSingleChat: /^(1|true|yes)$/i.test(process.env.PI_DEFAULT_FOR_SINGLE_CHAT || ""),
+    piDefaultForGroup: /^(1|true|yes)$/i.test(process.env.PI_DEFAULT_FOR_GROUP || ""),
     piSystemPromptPath: process.env.PI_SYSTEM_PROMPT_PATH || path.join(bridgeRoot, "config", "pi-system-prompt.md"),
     piSystemPrompt: process.env.PI_SYSTEM_PROMPT || "",
+    // 入站附件落地目录：默认跟着 bridge 自身走，不往工作区根目录丢临时文件。
+    inboxRoot: process.env.WECOM_INBOX_ROOT || path.join(bridgeRoot, ".wecom-inbox"),
     dryRun: /^(1|true|yes)$/i.test(process.env.BRIDGE_DRY_RUN || ""),
   };
 }

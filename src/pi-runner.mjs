@@ -18,6 +18,36 @@ import path from "node:path";
 
 const DEFAULT_SESSION_DIR = path.join(os.homedir(), ".pi/agent/wecom-bot/sessions");
 const DEFAULT_CLI = path.join(os.homedir(), ".pi/npm/bin/pi");
+
+/**
+ * 父进程里属于“交互式 pi 运行时”的变量，不能泄给子 pi。
+ *
+ * 如果 bridge 是从一个交互式 pi 里启动的，这些变量会让子 pi 写进父会话，
+ * 把企微对话和本地对话污染在一起。子会话由 --session-id/--session-dir 指定。
+ */
+const PARENT_PI_RUNTIME_ENV = [
+  "PI_SESSION_ID",
+  "PI_SESSION_FILE",
+  "PI_SUBAGENT_PARENT_SESSION",
+  "PI_WEB_PARENT_PID",
+  "PI_DESKTOP_INSTANCE_ID",
+  "PI_DESKTOP_API_TOKEN",
+];
+
+/**
+ * 构造子 pi 的环境变量。
+ *
+ * `WECOM_AGENTHUB_NOTIFY_DISABLED=1` 是关键：本机装了 wecom-agenthub-notify 扩展，
+ * 它会在每轮 pi 结束时向 Sun Agenthub 群发一条「时间/任务名称/状态/摘要」通知。
+ * bridge 已经把结果流式回在原会话里，子 pi 再发一条就是重复刷屏（同一个任务回复两次）。
+ */
+export function buildPiEnv(baseEnv = process.env) {
+  const env = { ...baseEnv };
+  for (const name of PARENT_PI_RUNTIME_ENV) delete env[name];
+  env.WECOM_AGENTHUB_NOTIFY_DISABLED = "1";
+  env.PI_BRIDGE_CHILD = "1";
+  return env;
+}
 const STDERR_TAIL_BYTES = 8 * 1024;
 const MAX_LINE_BYTES = 2 * 1024 * 1024;
 const PROGRESS_MIN_INTERVAL_MS = 1_500;
@@ -36,10 +66,10 @@ export function stripMentionPrefix(text) {
 }
 
 /**
- * 识别本机 Pi 触发词。前缀后面必须是结尾、空白、冒号逗号或中文，避免命中 pick/api/pipeline。
+ * 识别前缀触发词。前缀后面必须是结尾、空白、冒号逗号或中文，避免命中 pick/api/pipeline。
  * @returns {{hit: boolean, prefix: string|null, question: string}}
  */
-export function parsePiTrigger(raw, prefixes = ["pi", "#pi", "/pi"]) {
+export function parseTrigger(raw, prefixes = []) {
   const text = String(raw || "").trim();
   for (const prefix of prefixes) {
     if (!prefix) continue;
@@ -51,24 +81,38 @@ export function parsePiTrigger(raw, prefixes = ["pi", "#pi", "/pi"]) {
   return { hit: false, prefix: null, question: text };
 }
 
+/** 识别本机 Pi 触发词（群聊/单聊的显式前缀）。 */
+export function parsePiTrigger(raw, prefixes = ["pi", "#pi", "/pi"]) {
+  return parseTrigger(raw, prefixes);
+}
+
 /**
  * 判断一条企微消息是否走本机 Pi。
  *
- * - 带附件的消息不走（附件下载与交付仍由 Codex 链路处理）。
- * - 群聊必须带前缀；单聊仅在 PI_DEFAULT_FOR_SINGLE_CHAT=true 时默认走 Pi。
+ * 路由决策只看文本与会话类型：附件不再把消息排除出 Pi 链路，
+ * 入站文件会先下载落盘，再由 message-handler 把本地路径写进 prompt 交给 Pi 自己读。
+ * - 显式前缀 pi / #pi / /pi 任何会话都生效。
+ * - 默认路由：单聊看 PI_DEFAULT_FOR_SINGLE_CHAT，群聊看 PI_DEFAULT_FOR_GROUP
+ *   或 PI_DEFAULT_CHAT_IDS 里显式列出的 chatid；`defaults=false` 时只认显式前缀
+ *   （确定性命令如 /检查日报 不能被默认路由抢走）。
+ * - codex / #codex / /codex 是逃生前门：该会话默认走 Pi 时仍可强制交回 Codex，
+ *   命中时返回 `codexQuestion`（已剥离前缀的正文），由调用方继续走 Codex 链路。
  * - 授权 fail-closed：PI_ALLOW_USER_IDS 为空或缺失时一律拒绝。
  */
-export function piRequested({ text, hasMedia = false, chattype, userId, config }) {
+export function piRequested({ text, chattype, chatId, userId, config, defaults = true }) {
   if (!config?.piEnabled) return { hit: false };
-  if (hasMedia) return { hit: false };
   const stripped = stripMentionPrefix(text);
-  const trigger = parsePiTrigger(stripped, config.piTriggerPrefixes);
-  const singleDefault = chattype === "single" && config.piDefaultForSingleChat === true;
-  if (!trigger.hit && !singleDefault) return { hit: false };
+  const codexEscape = parseTrigger(stripped, config.codexTriggerPrefixes || []);
+  if (codexEscape.hit) return { hit: false, codexQuestion: codexEscape.question };
+  const trigger = parseTrigger(stripped, config.piTriggerPrefixes);
+  const chatDefault = defaults && Boolean(chatId) && (config.piDefaultChatIds || []).includes(String(chatId));
+  const singleDefault = defaults && chattype === "single" && config.piDefaultForSingleChat === true;
+  const groupDefault = defaults && chattype === "group" && config.piDefaultForGroup === true;
+  if (!trigger.hit && !singleDefault && !groupDefault && !chatDefault) return { hit: false };
   const allow = Array.isArray(config.piAllowUserIds) ? config.piAllowUserIds : [];
   return {
     hit: true,
-    via: trigger.hit ? "prefix" : "single",
+    via: trigger.hit ? "prefix" : chatDefault ? "chat" : groupDefault ? "group" : "single",
     question: trigger.hit ? trigger.question : stripped,
     authorized: allow.length > 0 && allow.includes(String(userId || "")),
   };
@@ -282,7 +326,7 @@ export class PiRunner {
 
       const child = spawn(command, [...prefixArgs, ...args], {
         cwd: projectRoot,
-        env: { ...process.env },
+        env: buildPiEnv(),
         stdio: ["ignore", "pipe", "pipe"],
       });
 

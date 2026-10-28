@@ -31,12 +31,15 @@ function makeConfig(overrides = {}) {
     piEnabled: true,
     piAllowUserIds: [OWNER],
     piTriggerPrefixes: ["pi", "#pi", "/pi"],
+    codexTriggerPrefixes: ["codex", "#codex", "/codex"],
+    piDefaultChatIds: [],
     piDefaultForSingleChat: false,
+    piDefaultForGroup: false,
     ...overrides,
   };
 }
 
-function makeHarness({ piRunner, config = makeConfig() } = {}) {
+function makeHarness({ piRunner, config = makeConfig(), sessions: sessionStore } = {}) {
   const handlers = new Map();
   const replies = [];
   const codexCalls = [];
@@ -44,6 +47,9 @@ function makeHarness({ piRunner, config = makeConfig() } = {}) {
   const client = {
     on(event, handler) { handlers.set(event, handler); },
     async replyStream(_frame, _streamId, content, finish) { replies.push({ content, finish }); },
+    async downloadFile() { return { buffer: Buffer.from("fake-image"), filename: "shot.png" }; },
+    async uploadMedia() { return { media_id: "m-1" }; },
+    async replyMedia() {},
     async replyWelcome() {},
   };
   const runner = {
@@ -61,7 +67,7 @@ function makeHarness({ piRunner, config = makeConfig() } = {}) {
       },
     }
     : piRunner;
-  const sessions = { get() { return undefined; }, async set() {} };
+  const sessions = sessionStore || { get() { return undefined; }, async set() {} };
   registerMessageHandlers({
     client,
     runner,
@@ -75,12 +81,12 @@ function makeHarness({ piRunner, config = makeConfig() } = {}) {
   return { handlers, replies, codexCalls, piCalls };
 }
 
-function textFrame(content, { chattype = "group", userid = OWNER } = {}) {
+function textFrame(content, { chattype = "group", userid = OWNER, chatid } = {}) {
   return {
     body: {
       msgid: `m-${Math.random()}`,
       chattype,
-      chatid: chattype === "group" ? "group-1" : undefined,
+      chatid: chatid ?? (chattype === "group" ? "group-1" : undefined),
       msgtype: "text",
       from: { userid },
       text: { content },
@@ -120,7 +126,43 @@ test("pi 后面没有问题时回用法提示", async () => {
   const { handlers, replies, piCalls } = makeHarness();
   await handlers.get("message.text")(textFrame("pi"));
   assert.equal(piCalls.length, 0);
-  assert.match(replies.at(-1).content, /pi 后面要跟具体问题/);
+  assert.match(replies.at(-1).content, /没读到任务内容/);
+});
+
+test("群聊默认走 Pi：@机器人 不带前缀也能建联 Pi", async () => {
+  const { handlers, replies, piCalls, codexCalls } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+  });
+  await handlers.get("message.text")(textFrame("@Sun-codexh 看下今天产物"));
+  assert.equal(piCalls.length, 1);
+  assert.equal(piCalls[0].prompt, "看下今天产物");
+  assert.equal(codexCalls.length, 0);
+  assert.match(replies.at(-1).content, /Pi 结果：看下今天产物/);
+});
+
+test("只有 PI_DEFAULT_CHAT_IDS 列出的群默认走 Pi", async () => {
+  const config = makeConfig({ piDefaultChatIds: ["agenthub-chatid"] });
+  const hit = makeHarness({ config });
+  await hit.handlers.get("message.text")(textFrame("看下今天产物", { chatid: "agenthub-chatid" }));
+  assert.equal(hit.piCalls.length, 1);
+  assert.equal(hit.codexCalls.length, 0);
+
+  const miss = makeHarness({ config });
+  await miss.handlers.get("message.text")(textFrame("看下今天产物", { chatid: "other-group" }));
+  assert.equal(miss.piCalls.length, 0);
+  assert.equal(miss.codexCalls.length, 1);
+});
+
+test("群聊默认 Pi 时，codex 前缀仍能强制交回 Codex", async () => {
+  const { handlers, replies, piCalls, codexCalls } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+  });
+  await handlers.get("message.text")(textFrame("@Sun-codexh codex 看下今天产物"));
+  assert.equal(piCalls.length, 0);
+  assert.equal(codexCalls.length, 1);
+  assert.match(codexCalls[0].prompt, /看下今天产物/);
+  assert.doesNotMatch(codexCalls[0].prompt, /^@/);
+  assert.match(replies.at(-1).content, /Codex 结果/);
 });
 
 test("单聊默认开启后，无前缀也走本机 Pi", async () => {
@@ -133,8 +175,50 @@ test("单聊默认开启后，无前缀也走本机 Pi", async () => {
   assert.match(replies.at(-1).content, /Pi 结果：看下今天产物/);
 });
 
-test("带附件的 pi 前缀消息不走 Pi", async () => {
-  const { handlers, piCalls } = makeHarness();
+test("纯问候开新 pi 会话，不顺着上一个任务上下文回答", async () => {
+  const seen = [];
+  const { handlers } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+    piRunner: {
+      async run(prompt, sessionId) {
+        seen.push({ prompt, sessionId });
+        return { text: "好的", sessionId };
+      },
+    },
+    sessions: {
+      get(key) { return key.endsWith(":pi") ? { piSessionId: "wecom-oldtask" } : undefined; },
+      async set() {},
+    },
+  });
+  await handlers.get("message.text")(textFrame("@Sun-PH 你好", { chatid: "group-1" }));
+  assert.equal(seen.length, 1);
+  assert.notEqual(seen[0].sessionId, "wecom-oldtask");
+  assert.match(seen[0].sessionId, /^wecom-[0-9a-f]{12}$/);
+});
+
+test("非问候任务续接原 pi 会话", async () => {
+  const seen = [];
+  const { handlers } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+    piRunner: {
+      async run(prompt, sessionId) {
+        seen.push({ prompt, sessionId });
+        return { text: "好的", sessionId };
+      },
+    },
+    sessions: {
+      get(key) { return key.endsWith(":pi") ? { piSessionId: "wecom-oldtask" } : undefined; },
+      async set() {},
+    },
+  });
+  await handlers.get("message.text")(textFrame("@Sun-PH 看下当前目录", { chatid: "group-1" }));
+  assert.equal(seen[0].sessionId, "wecom-oldtask");
+});
+
+test("带附件的消息也走 Pi，附件本地路径写进 prompt", async () => {
+  const { handlers, piCalls, codexCalls } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+  });
   await handlers.get("message.image")({
     body: {
       msgid: "img-1",
@@ -145,7 +229,19 @@ test("带附件的 pi 前缀消息不走 Pi", async () => {
       image: { url: "https://example.com/x", aeskey: "k" },
     },
   });
-  assert.equal(piCalls.length, 0);
+  assert.equal(codexCalls.length, 0);
+  assert.equal(piCalls.length, 1);
+  assert.match(piCalls[0].prompt, /请读取我发送的企微附件/);
+  assert.match(piCalls[0].prompt, /\[企微入站附件\]/);
+  assert.match(piCalls[0].prompt, /image: .*\.wecom-inbox\/img-1\/shot-1\.png/);
+});
+
+test("附件 + 文字：原文与附件路径一起交给 Pi", async () => {
+  const { handlers, piCalls } = makeHarness({
+    config: makeConfig({ piDefaultForGroup: true }),
+  });
+  await handlers.get("message.text")(textFrame("@Sun-codexh 这个图里有什么", { chatid: "group-1" }));
+  assert.equal(piCalls[0].prompt, "这个图里有什么");
 });
 
 test("没有注入 piRunner 时行为不变", async () => {

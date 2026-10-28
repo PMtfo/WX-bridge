@@ -6,6 +6,7 @@ import test from "node:test";
 
 import {
   buildPiArgs,
+  buildPiEnv,
   parsePiTrigger,
   piRequested,
   piSessionIdFor,
@@ -20,7 +21,10 @@ function piConfig(overrides = {}) {
     piEnabled: true,
     piAllowUserIds: [OWNER],
     piTriggerPrefixes: ["pi", "#pi", "/pi"],
+    codexTriggerPrefixes: ["codex", "#codex", "/codex"],
+    piDefaultChatIds: [],
     piDefaultForSingleChat: false,
+    piDefaultForGroup: false,
     piModel: "X/model-deepseek-v4.1-flash",
     piThinking: "high",
     piSessionDir: path.join(os.tmpdir(), "pi-sessions"),
@@ -60,9 +64,40 @@ test("路由：群聊需要前缀，单聊默认关闭", () => {
   );
 });
 
-test("路由：带附件不走 Pi，授权 fail-closed", () => {
+test("路由：群/私信默认开关与 chatid 白名单", () => {
+  const chatId = "wrT4a8BgAAuOHtfhHRW04msUuk6CVecQ";
+  const groupDefault = piConfig({ piDefaultForGroup: true });
+  assert.equal(piRequested({ text: "看日报", chattype: "group", chatId, userId: OWNER, config: groupDefault }).via, "group");
+  assert.equal(piRequested({ text: "看日报", chattype: "single", userId: OWNER, config: groupDefault }).hit, false);
+
+  const chatAllow = piConfig({ piDefaultChatIds: [chatId] });
+  assert.equal(piRequested({ text: "看日报", chattype: "group", chatId, userId: OWNER, config: chatAllow }).via, "chat");
+  assert.equal(piRequested({ text: "看日报", chattype: "group", chatId: "other", userId: OWNER, config: chatAllow }).hit, false);
+
+  // 默认关闭时，群聊仍然必须带前缀。
+  assert.equal(piRequested({ text: "看日报", chattype: "group", chatId, userId: OWNER, config: piConfig() }).hit, false);
+});
+
+test("路由：codex 前缀是逃生前门，反过来命中时不走 Pi", () => {
+  const config = piConfig({ piDefaultForGroup: true, piDefaultForSingleChat: true });
+  const escape = piRequested({ text: "@Sun-codexh codex 看日报", chattype: "group", userId: OWNER, config });
+  assert.equal(escape.hit, false);
+  assert.equal(escape.codexQuestion, "看日报");
+  assert.equal(piRequested({ text: "#codex：查日志", chattype: "single", userId: OWNER, config }).codexQuestion, "查日志");
+  assert.equal(piRequested({ text: "codex 看日报", chattype: "group", userId: OWNER, config }).hit, false);
+});
+
+test("路由：defaults=false 时只认显式前缀，确定性命令不被抢走", () => {
+  const config = piConfig({ piDefaultForGroup: true, piDefaultForSingleChat: true });
+  const group = { text: "/检查日报", chattype: "group", userId: OWNER, config, defaults: false };
+  assert.equal(piRequested(group).hit, false);
+  assert.equal(piRequested({ ...group, text: "pi /检查日报" }).hit, true);
+  assert.equal(piRequested({ text: "/检查日报", chattype: "group", userId: OWNER, config }).hit, true);
+});
+
+test("路由：附件也走 Pi，授权 fail-closed", () => {
   const config = piConfig();
-  assert.equal(piRequested({ text: "pi 看这个文件", hasMedia: true, chattype: "group", userId: OWNER, config }).hit, false);
+  assert.equal(piRequested({ text: "pi 看这个文件", chattype: "group", userId: OWNER, config }).hit, true);
 
   assert.equal(piRequested({ text: "pi 看日报", chattype: "group", userId: OWNER, config }).authorized, true);
   assert.equal(piRequested({ text: "pi 看日报", chattype: "group", userId: "stranger", config }).authorized, false);
@@ -88,6 +123,22 @@ test("参数把问题放在 -- 之后", () => {
   assert.equal(args[args.indexOf("--mode") + 1], "json");
   assert.equal(args[args.indexOf("--model") + 1], "X/model-deepseek-v4.1-flash");
   assert.ok(args.includes("-p"));
+});
+
+test("子 pi 环境：关掉 agenthub 通知，并剔除父 pi 运行时变量", () => {
+  const env = buildPiEnv({
+    PATH: "/usr/bin",
+    PI_SESSION_ID: "parent-session",
+    PI_SESSION_FILE: "/tmp/parent.jsonl",
+    PI_DESKTOP_API_TOKEN: "secret-token",
+  });
+  // 本机 wecom-agenthub-notify 扩展会在每轮结束时发一条群摘要，bridge 已自己回复，必须禁掉。
+  assert.equal(env.WECOM_AGENTHUB_NOTIFY_DISABLED, "1");
+  assert.equal(env.PI_BRIDGE_CHILD, "1");
+  assert.equal(env.PATH, "/usr/bin");
+  assert.equal(env.PI_SESSION_ID, undefined);
+  assert.equal(env.PI_SESSION_FILE, undefined);
+  assert.equal(env.PI_DESKTOP_API_TOKEN, undefined);
 });
 
 async function makeFakeCli() {
