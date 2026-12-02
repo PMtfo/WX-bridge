@@ -39,7 +39,7 @@ WECOM_BOT_SECRET=<企业微信智能机器人Secret>
 
 ```dotenv
 CODEX_HOME=/Users/sunjingjun/.codex
-CODEX_PROJECT_ROOT=/Users/sunjingjun/Desktop/Codex
+CODEX_PROJECT_ROOT=/Users/sunjingjun/Desktop/AI
 CODEX_CLI_PATH=/Applications/ChatGPT.app/Contents/Resources/codex
 CODEX_MODEL=openai-gpt-5.6-luna
 CODEX_REASONING_EFFORT=xhigh
@@ -58,8 +58,8 @@ WECOM_REPLY_RECONNECT_TIMEOUT_MS=45000
 PI_ENABLED=true
 # 逗号分隔的企微 userid；为空即所有 pi 请求都被拒绝（fail-closed）
 PI_ALLOW_USER_IDS=
-PI_CLI_PATH=/Users/sunjingjun/.pi/npm/bin/pi
-PI_PROJECT_ROOT=/Users/sunjingjun/Documents
+PI_CLI_PATH=/opt/homebrew/bin/pi
+PI_PROJECT_ROOT=/Users/sunjingjun/Desktop/AI
 PI_MODEL=X/model-deepseek-v4.1-flash
 PI_THINKING=high
 PI_TASK_TIMEOUT_MS=900000
@@ -68,6 +68,12 @@ PI_SESSION_DIR=/Users/sunjingjun/.pi/agent/wecom-bot/sessions
 PI_TRIGGER_PREFIXES=pi,#pi,/pi
 # 单聊是否默认全部走 pi；默认 false，必须显式开启
 PI_DEFAULT_FOR_SINGLE_CHAT=false
+# 群聊是否默认全部走 pi；默认 false
+PI_DEFAULT_FOR_GROUP=false
+# 只让指定群默认走 pi（逗号分隔 chatid）
+PI_DEFAULT_CHAT_IDS=
+# 默认走 pi 的会话里，用它反向前缀强制交回 Codex；留空即完全不使用 Codex
+CODEX_TRIGGER_PREFIXES=codex,#codex,/codex
 PI_SYSTEM_PROMPT_PATH=<项目根>/config/pi-system-prompt.md
 ```
 

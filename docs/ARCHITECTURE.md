@@ -7,7 +7,7 @@
   → @wecom/aibot-node-sdk
   → 入站消息解析（文字 / 链接 / 图片 / 文件 / 视频 / mixed）
   → 本地媒体解密落盘（仅当前任务附件）
-  → 本机 pi 前缀路由（pi / #pi / /pi，或单聊默认）
+  → 本机 pi 路由（前缀 pi / #pi / /pi，或私信/群聊默认开关，或 chatid 白名单）
   → 身份识别（identity-map.json）
   → Agent 池路由（agent-pool.json）
   → 本机 pi（prefix 命中）或本机 codex exec
@@ -18,10 +18,13 @@
 
 | 条件 | 引擎 | 会话 key | 说明 |
 | --- | --- | --- | --- |
-| 带附件（图片/文件/视频/mixed） | Codex | `chat` | 附件下载与交付仍走原链路 |
+| 去掉 @ 后以 `codex` / `#codex` / `/codex` 开头 | Codex | `chat` | 逃生前门，优先级最高，前缀会被剥掉；把 `CODEX_TRIGGER_PREFIXES` 置空即禁用 |
 | 去掉 @ 后以 `pi` / `#pi` / `/pi` 开头 | Pi | `chat:pi` | 前缀后需是空格/冒号/逗号/中文 |
-| 单聊且 `PI_DEFAULT_FOR_SINGLE_CHAT=true` | Pi | `chat:pi` | 默认关闭，避免劫持全部单聊 |
-| 其他 | Codex | `chat` | 原有行为不变 |
+| 单聊且 `PI_DEFAULT_FOR_SINGLE_CHAT=true` | Pi | `chat:pi` | 默认关闭；私信建联 pi 时打开 |
+| 群聊且 `PI_DEFAULT_FOR_GROUP=true` | Pi | `chat:pi` | 默认关闭；群里 @机器人 建联 pi 时打开 |
+| 会话 chatid 在 `PI_DEFAULT_CHAT_IDS` | Pi | `chat:pi` | 默认关闭；只想放开某个群时用它 |
+| 带附件（图片/文件/视频/mixed） | Pi | `chat:pi` | 先落盘到 `.wecom-inbox/`，本地路径写进 prompt |
+| 其他 | Codex | `chat` | 仅当前缀被置空时的兜底 |
 
 Pi 引擎排他规则：
 
