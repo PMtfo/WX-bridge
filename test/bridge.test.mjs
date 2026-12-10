@@ -169,6 +169,20 @@ test("三个日报命令注入固定 Skill、项目目录和副作用边界", as
   assert.ok(sessionWrites.every((item) => item.key === "user-1:daily-report-repair"));
 });
 
+test("DAILY_REPORT_ENABLED=false 时日报命令走普通链路", async () => {
+  const handlers = new Map();
+  const calls = [];
+  const client = { on(event, handler) { handlers.set(event, handler); }, async replyStream() {} };
+  const runner = { async run(prompt) { calls.push(prompt); return { text: "已处理", sessionId: "normal-session" }; } };
+  const sessions = { get() { return undefined; }, async set() {} };
+  const config = { projectRoot: "/tmp", dailyReportEnabled: false, maxReplyChars: 2_000, artifactMaxFiles: 1, artifactMaxFileBytes: 100, artifactMaxTotalBytes: 100, inboundMediaMaxFiles: 1, inboundMediaMaxFileBytes: 100, inboundMediaMaxTotalBytes: 100 };
+  registerMessageHandlers({ client, runner, sessions, config, identityMap: testIdentityMap, agentPool: testAgentPool, logger: { info() {}, error() {} } });
+  await handlers.get("message.text")({ body: { msgid: "daily-disabled", msgtype: "text", from: { userid: "user-1" }, text: { content: "/检查日报" } } });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /\/检查日报/);
+  assert.doesNotMatch(calls[0], /\$daily-report-repair-skill/);
+});
+
 test("日报命令必须精确匹配且不能携带附件", async () => {
   const handlers = new Map();
   const calls = [];

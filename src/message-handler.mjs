@@ -6,7 +6,8 @@ import { buildIdentityAwarePrompt, resolveUnboundIdentityMentions } from "./iden
 import { formatAgentPoolContext } from "./agent-pool.mjs";
 import { piRequested, piSessionIdFor } from "./pi-runner.mjs";
 
-const DAILY_REPORT_PROJECT_ROOT = "/Users/sunjingjun/Documents/项目日报";
+const DEFAULT_DAILY_REPORT_PROJECT_ROOT = "/Users/sunjingjun/Documents/项目日报";
+const DEFAULT_DAILY_REPORT_SKILL = "$daily-report-repair-skill";
 const DAILY_REPORT_SESSION_SUFFIX = "daily-report-repair";
 
 const DAILY_REPORT_COMMANDS = new Map([
@@ -42,18 +43,21 @@ function isGreeting(text) {
   return /^(?:你好|您好|嗨|哈喽|hello|hi)[!！。,.， ]*$/i.test(String(text || "").trim());
 }
 
-function dailyReportCommand(text, hasMedia = false) {
+function dailyReportCommand(text, hasMedia = false, config = {}) {
   if (hasMedia) return undefined;
+  if (config.dailyReportEnabled === false) return undefined;
   const command = String(text || "")
     .trim()
     .replace(/^@\s*Sun-work(?:\s+|$)/iu, "")
     .trim();
   const definition = DAILY_REPORT_COMMANDS.get(command);
   if (!definition) return undefined;
+  const projectRoot = config.dailyReportProjectRoot || DEFAULT_DAILY_REPORT_PROJECT_ROOT;
+  const skill = config.dailyReportSkill || DEFAULT_DAILY_REPORT_SKILL;
   return {
     ...definition,
-    projectRoot: DAILY_REPORT_PROJECT_ROOT,
-    prompt: `使用 $daily-report-repair-skill 执行“${command}”。\n项目目录：${DAILY_REPORT_PROJECT_ROOT}\n${definition.instruction}\n必须先读取项目 AGENTS.md、日报修复 Skill 及其 SSOT 索引，并按 time-context 规则确定权威业务日期。只使用当日 TaskResult、质量结果、DocZ readback、sender receipt 和在途证据，不得用历史 memory 替代现场证据。`,
+    projectRoot,
+    prompt: `使用 ${skill} 执行“${command}”。\n项目目录：${projectRoot}\n${definition.instruction}\n必须先读取项目 AGENTS.md、日报修复 Skill 及其 SSOT 索引，并按 time-context 规则确定权威业务日期。只使用当日 TaskResult、质量结果、DocZ readback、sender receipt 和在途证据，不得用历史 memory 替代现场证据。`,
   };
 }
 
@@ -203,7 +207,7 @@ export function registerMessageHandlers({ client, runner, piRunner, sessions, co
     const content = extractText(frame);
     const sources = mediaSources(frame);
     if (!content && !sources.length) return;
-    const dailyCommand = dailyReportCommand(content, sources.length > 0);
+    const dailyCommand = dailyReportCommand(content, sources.length > 0, config);
     const key = dailyCommand
       ? `${conversationKey(frame)}:${DAILY_REPORT_SESSION_SUFFIX}`
       : conversationKey(frame);

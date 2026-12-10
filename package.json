@@ -13,9 +13,27 @@
     "start": "node bin/bridge.mjs",
     "test": "node --test"
   },
-  "keywords": [],
-  "author": "",
+  "keywords": [
+    "wecom",
+    "wechat-work",
+    "codex",
+    "pi",
+    "bridge",
+    "websocket"
+  ],
+  "author": "Sun Jingjun",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PMtfo/wx-bridge.git"
+  },
+  "bugs": {
+    "url": "https://github.com/PMtfo/wx-bridge/issues"
+  },
+  "homepage": "https://github.com/PMtfo/wx-bridge#readme",
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@wecom/aibot-node-sdk": "1.0.7"
   }

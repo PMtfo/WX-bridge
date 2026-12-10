@@ -1,6 +1,12 @@
 # WX-bridge（原 wecom-codex-bridge）
 
+[![test](https://github.com/PMtfo/wx-bridge/actions/workflows/test.yml/badge.svg)](https://github.com/PMtfo/wx-bridge/actions/workflows/test.yml)
+
 企业微信智能机器人 WebSocket 长连接 → 本机完整 Codex CLI / 本机 pi → 当前 Model 平台配置。
+
+> **非官方项目**：与腾讯、企业微信官方无关；企业微信接入使用官方 `@wecom/aibot-node-sdk`。
+>
+> **安全边界**：bridge 会把企微消息交给本机 Codex/Pi 执行，等价于「用企微消息遥控这台 Mac」。默认 `PI_ALLOW_USER_IDS` 为空时拒绝所有 pi 请求；请在阅读下文「安全边界」后再对外开放。
 
 ## 当前架构
 
@@ -13,6 +19,7 @@
 - 完整配置会被加载，但 Codex CLI 仍受自身 skills context budget 约束；本机实测会提示 `Exceeded skills context budget`，并可能从模型可见列表裁剪部分 Skill 描述。需要特定 Skill 时，应在项目规则或 Prompt 中明确指定其路径/名称，不能宣称所有 Skill 同时注入。
 - 每个企微单聊/群聊映射一个 Codex session，持久化到 `data/sessions.json`（权限 0600）。
 - 三个严格匹配的日报命令会固定在 `/Users/sunjingjun/Documents/项目日报` 调用 `$daily-report-repair-skill`，并使用与普通聊天隔离的日报修复 session：`/检查日报` 只读且不运行生产节点；`/修复日报` 允许修复非发送节点但停在 sender 前；`/修复日报 并补发` 只允许唯一正式 sender 补发未发送且质量通过的主体，不授权更正已发送内容。命令携带附件或额外文字时不会命中确定性路由。
+  - 这是可选的本机集成：外部使用者没有这套 Skill/项目时，设 `DAILY_REPORT_ENABLED=false`，或改 `DAILY_REPORT_PROJECT_ROOT` / `DAILY_REPORT_SKILL` 指向自己的实现。
 - 同一进程默认串行执行（`CODEX_MAX_CONCURRENT=1`），避免多个消息共享本机资源时互相污染。
 - 文件交付使用企业微信官方临时素材接口：识别用户请求或 Codex 最终回复中的本地绝对路径，调用 `uploadMedia` 分片上传，再用 `replyMedia(..., 'file', media_id)` 回传。单文件默认最多 50MB，单次最多 20 个、总计 100MB；临时 `media_id` 有效期约 3 天。
 - 入站消息支持文字、链接、图片、文件、小视频和图文混合：文字/链接标题描述 URL 直接作为任务上下文；图片、文件和视频通过官方 `downloadFile(url, aeskey)` 解密下载到 `CODEX_PROJECT_ROOT/.wecom-inbox/<msgid>/`（默认单文件 50MB、单条消息最多 10 个、总计 100MB），再把本地路径交给本机 Codex。图文混合会同时保留文字并下载其中图片。
@@ -21,8 +28,10 @@
 
 ## 安装
 
+前置：Node.js ≥ 20；一个企业微信智能机器人（Bot ID / Secret）；本机 Codex CLI 或 pi CLI。
+
 ```bash
-cd /Users/sunjingjun/Documents/wecom-codex-bridge
+cd /Users/sunjingjun/Documents/wecom-codex-bridge   # 换成你的 clone 目录
 npm install
 cp .env.example .env
 chmod 600 .env
@@ -126,7 +135,7 @@ PI_THINKING=high
 
 ## 仓库结构
 
-共 **27 个受控文件**（`git ls-files` 实测）。
+共 **35 个受控文件**（`git ls-files` 实测）。
 
 ```text
 .
@@ -152,11 +161,17 @@ PI_THINKING=high
 ├── package.json / package-lock.json
 ├── .env.example                            # 变量名模板；真实 Secret 只写本机 .env（0600）
 ├── README.md
-└── .gitignore
+├── .gitignore
+├── LICENSE / SECURITY.md / CONTRIBUTING.md
+└── .github/workflows/test.yml              # CI：Node 20/22 测试 + gitleaks
 ```
 
-分桶求和：9 + 4 + 5 + 4 + 3 + 1 + 5 个根文件 = 31 ✓
+分桶求和：9 + 4 + 5 + 4 + 3 + 1 + 8 个根文件 + 1 个 CI 文件 = 35 ✓
 
 ## 安全边界
 
 仓库只保存变量名模板与配置 schema，不收录企业微信 Secret、token、Cookie、会话数据或日志。`.env`、`data/sessions.json`、`logs/`、`.wecom-inbox/` 均不入库。已暴露过的 Secret 必须先在企业微信后台重置再写入本机 `.env`（`chmod 600`）。
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。贡献方式见 [CONTRIBUTING.md](CONTRIBUTING.md)，安全问题见 [SECURITY.md](SECURITY.md)。
