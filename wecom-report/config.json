@@ -1,0 +1,128 @@
+{
+  "bot": {
+    "name": "Sun-PW",
+    "botId": "aiberl6Dj-rqwooPzOajwu8XAqsqz8Ixj81"
+  },
+  "target": {
+    "chatId": "wrT4a8BgAAuOHtfhHRW04msUuk6CVecQ",
+    "chatName": "Sun Agenthub"
+  },
+  "cli": "/Users/a1/.pi/npm/bin/wecom-cli",
+  "enabled": true,
+  "model": {
+    "provider": "zhenguanyu-openai",
+    "id": "openai-gpt-5.6-luna",
+    "thinking": "high"
+  },
+  "providers": {
+    "zhenguanyu-openai": {
+      "name": "公司综合 API · OpenAI",
+      "baseUrl": "https://model.zhenguanyu.com/v1",
+      "api": "openai-responses",
+      "authHeader": "Authorization: Bearer <key>",
+      "authKeyRef": "auth.json:zhenguanyu-openai.key",
+      "supportsReasoningEffort": true,
+      "verifiedAt": "2026-09-07T22:16+08:00",
+      "modelsDeclared": [
+        "openai-gpt-5.3-codex-spark",
+        "openai-gpt-5.4",
+        "openai-gpt-5.4-mini",
+        "openai-gpt-5.5",
+        "openai-gpt-5.6-luna",
+        "openai-gpt-5.6-sol",
+        "openai-gpt-5.6-terra",
+        "openai-gpt-image-2"
+      ],
+      "modelsVerified": [
+        "openai-gpt-5.6-luna",
+        "openai-gpt-5.6-sol",
+        "openai-gpt-5.6-terra"
+      ],
+      "modelsUnavailable": [
+        "openai-gpt-5.3-codex-spark",
+        "openai-gpt-5.4",
+        "openai-gpt-5.4-mini",
+        "openai-gpt-5.5"
+      ],
+      "note": "订阅仅开通 5.6 系列；5.3-codex-spark / 5.4 / 5.4-mini / 5.5 返回 404「当前订阅暂无可用资源支持该模型」。"
+    },
+    "zhenguanyu-openai-backup": {
+      "name": "公司综合 API · OpenAI（备用）",
+      "baseUrl": "https://model.zhenguanyu.com/v1",
+      "api": "openai-responses",
+      "authHeader": "Authorization: Bearer <key>",
+      "authKeyRef": "auth.json:zhenguanyu-openai-backup.key",
+      "supportsReasoningEffort": true,
+      "verifiedAt": "2026-09-07T22:16+08:00",
+      "note": "独立 api_key。比主 provider 多开通 5.4-mini 与 5.5；5.3-codex-spark 无渠道、5.4 返回 400。响应默认 SSE 流。",
+      "modelsDeclared": [
+        "openai-gpt-5.3-codex-spark",
+        "openai-gpt-5.4",
+        "openai-gpt-5.4-mini",
+        "openai-gpt-5.5",
+        "openai-gpt-5.6-luna",
+        "openai-gpt-5.6-sol",
+        "openai-gpt-5.6-terra",
+        "openai-gpt-image-2"
+      ],
+      "modelsVerified": [
+        "openai-gpt-5.4-mini",
+        "openai-gpt-5.5",
+        "openai-gpt-5.6-luna",
+        "openai-gpt-5.6-sol",
+        "openai-gpt-5.6-terra"
+      ],
+      "modelsUnavailable": [
+        "openai-gpt-5.3-codex-spark",
+        "openai-gpt-5.4"
+      ]
+    },
+    "zhenguanyu-anthropic": {
+      "name": "公司综合 API · Anthropic",
+      "baseUrl": "https://model.zhenguanyu.com",
+      "api": "anthropic-messages",
+      "authHeader": "x-api-key: <key> + anthropic-version: 2023-06-01",
+      "authKeyRef": "auth.json:zhenguanyu-anthropic.key",
+      "supportsReasoningEffort": false,
+      "verifiedAt": "2026-09-07T22:16+08:00",
+      "modelsDeclared": [
+        "anthropic-claude-haiku-4.5",
+        "anthropic-claude-opus-4.6",
+        "anthropic-claude-opus-4.7",
+        "anthropic-claude-opus-4.8",
+        "anthropic-claude-opus-5",
+        "anthropic-claude-sonnet-4.6",
+        "anthropic-claude-sonnet-5"
+      ],
+      "modelsVerified": [
+        "anthropic-claude-haiku-4.5",
+        "anthropic-claude-opus-4.6",
+        "anthropic-claude-opus-4.7",
+        "anthropic-claude-opus-4.8",
+        "anthropic-claude-opus-5",
+        "anthropic-claude-sonnet-4.6",
+        "anthropic-claude-sonnet-5"
+      ],
+      "modelsUnavailable": [],
+      "note": "全部 7 个模型均可用。不支持 reasoning effort 参数。"
+    }
+  },
+  "fallback": [
+    {
+      "provider": "zhenguanyu-openai",
+      "id": "openai-gpt-5.6-luna",
+      "thinking": "high"
+    },
+    {
+      "provider": "zhenguanyu-openai-backup",
+      "id": "openai-gpt-5.6-luna",
+      "thinking": "high"
+    },
+    {
+      "provider": "zhenguanyu-anthropic",
+      "id": "anthropic-claude-opus-5",
+      "thinking": "max"
+    }
+  ],
+  "_note": "modelsDeclared 来自 ~/.pi/agent/models.json；modelsVerified 是逐个发真实请求确认可用的。两者不一致是订阅粒度限制，不是配置错误。"
+}

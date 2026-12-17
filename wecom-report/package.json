@@ -1,0 +1,15 @@
+{
+  "name": "wecom-report",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "任务结束后向企业微信群 Sun Agenthub 同步工作情况的 pi 扩展",
+  "pi": {
+    "extensions": [
+      "./extension.mjs"
+    ]
+  },
+  "dependencies": {
+    "@wecom/aibot-node-sdk": "^1.0.7"
+  }
+}
