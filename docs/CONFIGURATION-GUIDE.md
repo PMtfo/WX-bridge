@@ -38,9 +38,10 @@ WECOM_BOT_SECRET=<企业微信智能机器人Secret>
 其余关键配置示例：
 
 ```dotenv
-CODEX_HOME=/Users/sunjingjun/.codex
-CODEX_PROJECT_ROOT=/Users/sunjingjun/Desktop/Codex
-CODEX_CLI_PATH=/Applications/ChatGPT.app/Contents/Resources/codex
+# 自动使用当前用户的 ~/.codex、~/Desktop/Codex 和应用内或 PATH 中的 codex。覆盖时填写绝对路径。
+# CODEX_HOME=
+# CODEX_PROJECT_ROOT=
+# CODEX_CLI_PATH=
 CODEX_MODEL=openai-gpt-5.6-luna
 CODEX_REASONING_EFFORT=xhigh
 CODEX_SERVICE_TIER=fast
