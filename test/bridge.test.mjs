@@ -34,7 +34,7 @@ const testAgentPool = {
 test("方案 A 默认复用本机 Codex 配置路径", () => {
   const config = loadConfig({ requireWeCom: false });
   assert.equal(config.codexHome, process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
-  assert.equal(config.projectRoot, process.env.CODEX_PROJECT_ROOT || "/Users/sunjingjun/Desktop/Codex");
+  assert.equal(config.projectRoot, process.env.CODEX_PROJECT_ROOT || path.join(os.homedir(), "Desktop", "Codex"));
   assert.equal(config.skipGitRepoCheck, true);
   assert.equal(config.codexModel, process.env.CODEX_MODEL || "openai-gpt-5.6-luna");
   assert.equal(config.codexReasoningEffort, process.env.CODEX_REASONING_EFFORT || "xhigh");

@@ -1,5 +1,27 @@
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import os from "node:os";
 import path from "node:path";
+
+export function executable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
+}
+
+export function codexPath(env = process.env) {
+  if (env.CODEX_CLI_PATH) return env.CODEX_CLI_PATH;
+  const candidates = [
+    "/Applications/ChatGPT.app/Contents/Resources/codex",
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex",
+    ...(env.PATH || "").split(path.delimiter).filter(dir => path.isAbsolute(dir))
+      .map(dir => path.join(dir, "codex")),
+  ];
+  return candidates.find(executable) || candidates[0];
+}
 
 function required(name) {
   const value = process.env[name]?.trim();
@@ -18,10 +40,10 @@ function integer(name, fallback, min, max) {
 }
 
 export function loadConfig({ requireWeCom = true } = {}) {
-  const bridgeRoot = process.env.BRIDGE_ROOT || path.resolve(new URL(".", import.meta.url).pathname, "..");
+  const bridgeRoot = process.env.BRIDGE_ROOT || path.resolve(fileURLToPath(new URL(".", import.meta.url)), "..");
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
-  const projectRoot = process.env.CODEX_PROJECT_ROOT || "/Users/sunjingjun/Desktop/Codex";
-  const codexCli = process.env.CODEX_CLI_PATH || "/Applications/ChatGPT.app/Contents/Resources/codex";
+  const projectRoot = process.env.CODEX_PROJECT_ROOT || path.join(os.homedir(), "Desktop", "Codex");
+  const codexCli = codexPath();
   const identityMapPath = process.env.WECOM_IDENTITY_MAP_PATH || path.join(bridgeRoot, "config", "identity-map.json");
   const agentPoolPath = process.env.WECOM_AGENT_POOL_PATH || path.join(bridgeRoot, "config", "agent-pool.json");
   const piAllowUserIds = String(process.env.PI_ALLOW_USER_IDS || "")
