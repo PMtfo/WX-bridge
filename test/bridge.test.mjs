@@ -467,3 +467,28 @@ test("不同常见文件格式都能被识别为候选产出物", async () => {
   assert.deepEqual(files.map((item) => path.extname(item.path).slice(1)).sort(), [...formats].sort());
   await fs.rm(root, { recursive: true, force: true });
 });
+
+test("同一批并发会话都落盘，最后一次更新生效", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "session-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const file = path.join(root, "sessions.json");
+  const store = new SessionStore(file, 60_000);
+  const writes = Array.from({ length: 40 }, (_, i) => store.set(String(i % 20), { piSessionId: String(i) }));
+  const results = await Promise.allSettled(writes);
+  assert.equal(results.filter(r => r.status === "rejected").length, 0);
+  const fresh = new SessionStore(file, 60_000);
+  await fresh.load();
+  for (let i = 0; i < 20; i++) assert.equal(fresh.get(String(i)).piSessionId, String(i + 20));
+});
+
+test("保存失败后下次仍能保存", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "session-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const dir = path.join(root, "data");
+  await fs.writeFile(dir, "occupied");
+  const store = new SessionStore(path.join(dir, "sessions.json"), 60_000);
+  await assert.rejects(store.set("chat", { piSessionId: "first" }));
+  await fs.unlink(dir);
+  await store.set("chat", { piSessionId: "second" });
+  assert.equal(JSON.parse(await fs.readFile(store.file, "utf8")).chat.piSessionId, "second");
+});
